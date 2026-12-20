@@ -1,19 +1,6 @@
-*.ctx.md
-
-# Add .turbo to your .gitignore file. The turbo CLI uses these folders for persisting logs, outputs, and other functionality.
-.turbo
 node_modules
-
-# uploads in server
-apps/server/uploads/*
-.DS_Store
+.next
+.env
+.env.local
 .vercel
-
-# Dev logs
-logs/
-
-# Local dev
-local/
-
-.vscode/
-docs/
+*.tsbuildinfo

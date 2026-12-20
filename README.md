@@ -1,41 +1,31 @@
-# Beatsync
+# MusicSync
 
-Beatsync is a high-precision web audio player built for multi-device playback. The official app is [beatsync.gg](https://www.beatsync.gg/).
+Listen together: one song, every device, in sync. Search YouTube and Spotify. Runs entirely on Vercel.
 
-https://github.com/user-attachments/assets/2aa385a7-2a07-4ab5-80b1-fda553efc57b
+## How it works (no server to host)
 
-## Features
+- **Rooms** live in Upstash Redis (added from Vercel in two clicks). Updates are made with optimistic locking so two people acting at once do not overwrite each other.
+- **Sync**: each device measures its clock offset against `/api/time`. A play/seek command is stamped with a start time about 2.5 s in the future, so every device can receive it first; devices then wait for that moment and correct drift every 2 s.
+- **Playback**: the browser plays the track with the YouTube embedded player.
+- **Search**: YouTube through the YouTube Data API, Spotify through the Spotify Web API. A Spotify track is matched to the closest YouTube video (by duration) when added.
+- **Updates**: devices poll every 1.5 s, so a command reaches others in 1 to 2 seconds. Sync after that is typically within a few hundred ms.
 
-- **Millisecond-accurate synchronization**: Abstracts [NTP-inspired](https://en.wikipedia.org/wiki/Network_Time_Protocol) time synchronization primitives to achieve a high degree of accuracy
-- **Cross-platform**: Works on any device with a modern browser (Chrome recommended for best performance)
-- **Spatial audio:** Allows controlling device volumes through a virtual listening source for interesting sonic effects
-- **Polished interface**: Smooth loading states, status indicators, and all UI elements come built-in
-- **Self-hostable**: Run your own instance with a few commands
+## Deploy on Vercel
 
+1. Push this folder to a new GitHub repo.
+2. Vercel > **Add New > Project** > import the repo (no settings to change).
+3. Project > **Storage** (or Marketplace) > **Upstash Redis** > create a free database and connect it to the project. The env vars are added for you.
+4. Project > **Settings > Environment Variables**:
+   - `YOUTUBE_API_KEY`: Google Cloud Console > enable **YouTube Data API v3** > Credentials > API key
+   - `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` (optional): developer.spotify.com/dashboard
+5. **Deployments > Redeploy**.
 
-> [!NOTE]
-> Beatsync is in early development. Mobile support is working, but experimental. Please consider creating an issue or contributing with a PR if you run into problems!
+## Limits
 
-## Quickstart
+- Not millisecond-exact like a dedicated sync server; expect a few hundred ms of difference between devices.
+- YouTube Data API quota is limited per day (a search costs 100 units of a 10,000 default). Spotify tracks cost one extra search when added.
+- The video must stay on screen (YouTube requires a visible player). Some videos block embedding.
+- Rooms expire after 24 hours of inactivity.
+- On iPhone/Safari, audio may need a tap after a track changes.
 
-This project uses [Turborepo](https://turbo.build/repo).
-
-Fill in the `.env` file in `apps/client` with the following:
-
-```sh
-NEXT_PUBLIC_API_URL=http://localhost:8080
-NEXT_PUBLIC_WS_URL=ws://localhost:8080/ws
-```
-
-Run the following commands to start the server and client:
-
-```sh
-bun install          # installs once for all workspaces
-bun dev              # starts both client (:3000) and server (:8080)
-```
-
-| Directory         | Purpose                                                        |
-| ----------------- | -------------------------------------------------------------- |
-| `apps/server`     | Bun HTTP + WebSocket server                                    |
-| `apps/client`     | Next.js frontend with Tailwind & Shadcn/ui                     |
-| `packages/shared` | Type-safe schemas and functions shared between client & server |
+Run `npm test` to check the sync logic. License: MIT.
