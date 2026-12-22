@@ -1,5 +1,6 @@
 "use client";
 
+import { MotionConfig, motion } from "framer-motion";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gainAt, sourceAt } from "@/lib/spatial";
@@ -10,6 +11,8 @@ import { Icon } from "./Icons";
 import { Logo } from "./Logo";
 import { NowPlaying } from "./NowPlaying";
 import { Player } from "./Player";
+import { RgbFx } from "./RgbFx";
+import { ThemeButton } from "./ThemeButton";
 import { QueuePanel } from "./QueuePanel";
 import { SearchPanel } from "./SearchPanel";
 import { SessionPanel } from "./SessionPanel";
@@ -204,6 +207,7 @@ export function Room({ roomId, clientId, name }: { roomId: string; clientId: str
   const people = Object.keys(state.members).length;
 
   return (
+    <MotionConfig reducedMotion="user" transition={{ type: "spring", stiffness: 420, damping: 32 }}>
     <div className="shell">
       <header className="bar glass">
         <Link href="/" className="brand">
@@ -222,6 +226,10 @@ export function Room({ roomId, clientId, name }: { roomId: string; clientId: str
         <span className="muted small-text people-count">
           <Icon name="users" size={14} /> {people} {people === 1 ? "user" : "users"}
           {clockReady ? "" : " · syncing…"}
+        </span>
+        <span className="bar-actions">
+          <RgbFx rgb={state.rgb} playing={state.playback.playing} send={send} />
+          <ThemeButton />
         </span>
       </header>
 
@@ -255,6 +263,7 @@ export function Room({ roomId, clientId, name }: { roomId: string; clientId: str
             <GlassNav items={mainItems} value={tab} onChange={setTab} label="Sections" />
           </div>
 
+          <motion.div key={`${tab}-${musicTab}-${funTab}`} className="tab-body" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
           {tab === "session" && (
             <SessionPanel
               state={state}
@@ -299,6 +308,7 @@ export function Room({ roomId, clientId, name }: { roomId: string; clientId: str
               )}
             </>
           )}
+          </motion.div>
         </aside>
       </main>
 
@@ -307,5 +317,6 @@ export function Room({ roomId, clientId, name }: { roomId: string; clientId: str
         <GlassNav items={mainItems} value={tab} onChange={setTab} label="Sections" />
       </div>
     </div>
+    </MotionConfig>
   );
 }

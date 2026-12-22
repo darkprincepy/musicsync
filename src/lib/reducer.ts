@@ -4,7 +4,7 @@ import type { Action, Playback, RoomState, Spatial } from "./types";
  * How far in the future a play command is anchored so every device can catch it.
  * Devices poll every ~0.4s (long-poll), so 1.5s covers poll delay + a slow 4G round trip.
  */
-export const LEAD_MS = 1500;
+export const LEAD_MS = 700;
 export const MEMBER_TTL_MS = 45_000;
 export const MAX_QUEUE = 100;
 export const MAX_CHAT = 50;
@@ -271,6 +271,12 @@ export function reduce(
       if (!text) break;
       s.chat.push({ id: newId(), clientId, name: s.members[clientId]?.name ?? name, text, ts: now });
       if (s.chat.length > MAX_CHAT) s.chat.splice(0, s.chat.length - MAX_CHAT);
+      bump = true;
+      break;
+    }
+
+    case "rgb": {
+      s.rgb = { on: !!action.value.on, hue: action.value.hue, bpm: clamp(num(action.value.bpm, 110), 60, 180), width: clamp(num(action.value.width, 8), 3, 24) };
       bump = true;
       break;
     }

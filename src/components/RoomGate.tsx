@@ -17,6 +17,8 @@ export function RoomGate({ roomId }: { roomId: string }) {
   const [name, setName] = useState("");
   const [entered, setEntered] = useState(false);
 
+  const [returning, setReturning] = useState(false);
+
   useEffect(() => {
     let id = "";
     try {
@@ -25,7 +27,11 @@ export function RoomGate({ roomId }: { roomId: string }) {
         id = crypto.randomUUID();
         localStorage.setItem("musicsync-client", id);
       }
-      setName(localStorage.getItem("musicsync-name") || randomName());
+      const saved = localStorage.getItem("musicsync-name");
+      setName(saved || randomName());
+      setReturning(!!saved);
+      // Came here by tapping inside the app: audio is already allowed, so go straight in.
+      if (saved && navigator.userActivation?.hasBeenActive) setEntered(true);
     } catch {
       id = crypto.randomUUID();
       setName(randomName());
@@ -51,15 +57,15 @@ export function RoomGate({ roomId }: { roomId: string }) {
       >
         <Logo size={40} />
         <h1>Join room {roomId}</h1>
-        <p className="muted">Pick a name, then tap to start listening in sync.</p>
-        <input
+        <p className="muted">{returning ? `Welcome back, ${name}.` : "Pick a name, then tap to start listening in sync."}</p>
+        {!returning && <input
           className="input"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Your name"
           maxLength={24}
           autoFocus
-        />
+        />}
         <button className="btn wide" disabled={!clientId}>
           Start listening
         </button>
