@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { Send } from "@/lib/useRoom";
 import type { RoomState } from "@/lib/types";
+import { Icon } from "./Icons";
 
 export function fmt(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -15,11 +16,14 @@ interface Props {
   state: RoomState;
   serverNow: () => number;
   send: Send;
+  canControl: boolean;
+  /** Volume shown on the slider (room volume when synced, else this device's). */
   volume: number;
   setVolume: (v: number) => void;
+  volumeLocked: boolean;
 }
 
-export function NowPlaying({ state, serverNow, send, volume, setVolume }: Props) {
+export function NowPlaying({ state, serverNow, send, canControl, volume, setVolume, volumeLocked }: Props) {
   const [, setTick] = useState(0);
   useEffect(() => {
     const iv = setInterval(() => setTick((t) => t + 1), 250);
@@ -30,16 +34,21 @@ export function NowPlaying({ state, serverNow, send, volume, setVolume }: Props)
   const pb = state.playback;
   const now = serverNow();
   const waiting = pb.playing && now < pb.anchorMs;
-  const pos = pb.playing ? pb.positionMs + Math.max(0, now - pb.anchorMs) : pb.positionMs;
   const dur = track?.durationMs ?? 0;
+  // Never show a position past the end of the track (a stale room could otherwise show hours).
+  const raw = pb.playing ? pb.positionMs + Math.max(0, now - pb.anchorMs) : pb.positionMs;
+  const pos = dur > 0 ? Math.min(raw, dur) : raw;
   const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
 
   function seek(e: React.MouseEvent<HTMLDivElement>) {
-    if (!track || dur <= 0) return;
+    if (!track || dur <= 0 || !canControl) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
     void send({ type: "seek", positionMs: Math.floor(ratio * dur) });
   }
+
+  const nextRepeat = state.repeat === "off" ? "all" : state.repeat === "all" ? "one" : "off";
+  const lock = canControl ? undefined : "Only admins can control playback";
 
   return (
     <div className="nowplaying">
@@ -50,37 +59,81 @@ export function NowPlaying({ state, serverNow, send, volume, setVolume }: Props)
         </div>
       </div>
 
-      <div className="seek" onClick={seek} role="slider" aria-label="Seek" aria-valuenow={Math.round(pct)}>
+      <div
+        className={`seek ${canControl ? "" : "locked"}`}
+        onClick={seek}
+        role="slider"
+        aria-label="Seek"
+        aria-valuenow={Math.round(pct)}
+        title={lock}
+      >
         <div className="seek-fill" style={{ width: `${pct}%` }} />
       </div>
-      <div className="times">
+      <div className="times mono">
         <span>{waiting ? "Starting…" : fmt(pos)}</span>
         <span>{dur > 0 ? fmt(dur) : "--:--"}</span>
       </div>
 
       <div className="controls">
-        <button className="icon-btn" onClick={() => void send({ type: "prev" })} aria-label="Previous">
-          ⏮
+        <button
+          className={`icon-btn toggle ${state.shuffle ? "lit" : ""}`}
+          onClick={() => void send({ type: "shuffle", on: !state.shuffle })}
+          aria-label="Shuffle"
+          aria-pressed={state.shuffle}
+          disabled={!canControl}
+          title={lock ?? "Shuffle"}
+        >
+          <Icon name="shuffle" size={19} />
+        </button>
+        <button
+          className="icon-btn"
+          onClick={() => void send({ type: "prev" })}
+          aria-label="Previous"
+          disabled={!canControl}
+          title={lock}
+        >
+          <Icon name="prev" size={22} />
         </button>
         <button
           className="play-btn"
           onClick={() => void send({ type: pb.playing ? "pause" : "play" })}
           aria-label={pb.playing ? "Pause" : "Play"}
+          disabled={!canControl}
+          title={lock}
         >
-          {pb.playing ? "❚❚" : "▶"}
+          <Icon name={pb.playing ? "pause" : "play"} size={24} />
         </button>
-        <button className="icon-btn" onClick={() => void send({ type: "next" })} aria-label="Next">
-          ⏭
+        <button
+          className="icon-btn"
+          onClick={() => void send({ type: "next" })}
+          aria-label="Next"
+          disabled={!canControl}
+          title={lock}
+        >
+          <Icon name="next" size={22} />
+        </button>
+        <button
+          className={`icon-btn toggle ${state.repeat !== "off" ? "lit" : ""}`}
+          onClick={() => void send({ type: "repeat", mode: nextRepeat })}
+          aria-label={`Repeat: ${state.repeat}`}
+          aria-pressed={state.repeat !== "off"}
+          disabled={!canControl}
+          title={lock ?? `Repeat: ${state.repeat}`}
+        >
+          <Icon name="repeat" size={19} />
+          {state.repeat === "one" && <b className="one">1</b>}
         </button>
         <label className="volume">
-          <span aria-hidden>🔈</span>
+          <Icon name="volume" size={17} />
           <input
             type="range"
             min={0}
             max={100}
             value={volume}
+            disabled={volumeLocked}
             onChange={(e) => setVolume(Number(e.target.value))}
-            aria-label="Your volume"
+            aria-label="Volume"
+            style={{ ["--pct" as string]: `${volume}%` }}
           />
         </label>
       </div>

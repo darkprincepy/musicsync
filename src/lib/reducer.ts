@@ -1,16 +1,29 @@
-import type { Action, Playback, RoomState } from "./types";
+import type { Action, Playback, RoomState, Spatial } from "./types";
 
-/** How far in the future a play command is anchored so every device can catch it. */
-export const LEAD_MS = 2500;
+/**
+ * How far in the future a play command is anchored so every device can catch it.
+ * Devices poll every ~0.4s (long-poll), so 1.5s covers poll delay + a slow 4G round trip.
+ */
+export const LEAD_MS = 1500;
 export const MEMBER_TTL_MS = 45_000;
 export const MAX_QUEUE = 100;
 export const MAX_CHAT = 50;
+export const MAX_ADMINS = 20;
 
 export interface ReduceResult {
   state: RoomState;
   /** true when the state must be persisted (even if `v` did not change, e.g. presence) */
   write: boolean;
 }
+
+const defaultSpatial = (now: number): Spatial => ({
+  on: false,
+  mode: "rotate",
+  periodMs: 12_000,
+  anchorMs: now,
+  sx: 0.5,
+  sy: 0.2,
+});
 
 export function newRoom(id: string, now: number): RoomState {
   return {
@@ -22,13 +35,37 @@ export function newRoom(id: string, now: number): RoomState {
     index: -1,
     playback: { playing: false, positionMs: 0, anchorMs: now },
     chat: [],
+    admins: [],
+    perm: "everyone",
+    globalVolume: 100,
+    repeat: "off",
+    shuffle: false,
+    spatial: defaultSpatial(now),
   };
+}
+
+/** Rooms saved by an older version lack the newer fields; fill them in. */
+export function normalizeRoom(s: RoomState, now: number): RoomState {
+  s.admins ??= [];
+  s.perm ??= "everyone";
+  s.globalVolume ??= 100;
+  s.repeat ??= "off";
+  s.shuffle ??= false;
+  s.spatial ??= defaultSpatial(now);
+  for (const m of Object.values(s.members)) {
+    m.x ??= 0.5;
+    m.y ??= 0.5;
+  }
+  return s;
 }
 
 /** Where playback should be at server time `now`. */
 export function positionAt(pb: Playback, now: number): number {
   return pb.playing ? pb.positionMs + Math.max(0, now - pb.anchorMs) : pb.positionMs;
 }
+
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const num = (n: unknown, fallback: number) => (typeof n === "number" && Number.isFinite(n) ? n : fallback);
 
 function startTrack(s: RoomState, index: number, now: number): void {
   s.index = index;
@@ -39,12 +76,51 @@ function stopAtStart(s: RoomState, now: number): void {
   s.playback = { playing: false, positionMs: 0, anchorMs: now };
 }
 
-function advance(s: RoomState, now: number): boolean {
+/** Cheap deterministic "random" so the reducer stays pure. */
+function pick(now: number, n: number): number {
+  const h = Math.imul(now % 2_147_483_647, 1_103_515_245) + 12_345;
+  return (h >>> 0) % n;
+}
+
+type AdvanceMode = "auto" | "manual" | "force";
+
+function advance(s: RoomState, now: number, mode: AdvanceMode): boolean {
   if (s.index < 0) return false;
-  if (s.index + 1 < s.queue.length) startTrack(s, s.index + 1, now);
+  const n = s.queue.length;
+  if (s.repeat === "one" && mode === "auto") {
+    startTrack(s, s.index, now);
+    return true;
+  }
+  if (s.shuffle && n > 1) {
+    const r = pick(now, n - 1);
+    startTrack(s, r >= s.index ? r + 1 : r, now);
+    return true;
+  }
+  if (s.index + 1 < n) startTrack(s, s.index + 1, now);
+  else if (s.repeat !== "off" && n > 0 && !(mode === "force" && n === 1)) startTrack(s, 0, now);
   else stopAtStart(s, now);
   return true;
 }
+
+/** Spread new listeners around the pad so spatial audio does something right away. */
+function spawn(count: number): { x: number; y: number } {
+  const a = count * 2.399963; // golden angle
+  return { x: 0.5 + 0.3 * Math.cos(a), y: 0.5 + 0.3 * Math.sin(a) };
+}
+
+const CONTROL_ACTIONS = new Set([
+  "play",
+  "pause",
+  "next",
+  "prev",
+  "seek",
+  "select",
+  "remove",
+  "repeat",
+  "shuffle",
+  "gvol",
+  "spatial",
+]);
 
 /** Applies one action. Pure: returns a new state, never mutates `prev`. */
 export function reduce(
@@ -54,8 +130,10 @@ export function reduce(
   now: number,
   newId: () => string,
   name = "guest",
+  country?: string,
 ): ReduceResult {
   const s: RoomState = structuredClone(prev);
+  normalizeRoom(s, now);
   let bump = false;
   let write = false;
 
@@ -66,13 +144,33 @@ export function reduce(
     }
   }
 
+  const isAdmin = s.admins.includes(clientId);
+  const canControl = s.perm === "everyone" || isAdmin;
+
+  if (CONTROL_ACTIONS.has(action.type) && !canControl) {
+    // Not allowed right now: ignore (the UI greys these controls out).
+    return finish(s, prev, clientId, now, bump, write);
+  }
+
   switch (action.type) {
     case "join":
     case "ping": {
       const existing = s.members[clientId];
-      s.members[clientId] = { name, seen: now };
-      if (!existing || existing.name !== name) bump = true;
-      else write = true;
+      if (!existing) {
+        s.members[clientId] = { name, seen: now, country, ...spawn(Object.keys(s.members).length) };
+        bump = true;
+      } else {
+        const changed = existing.name !== name || (country && existing.country !== country);
+        existing.name = name;
+        if (country) existing.country = country;
+        if (changed) bump = true;
+        else write = true;
+      }
+      // Rooms always need someone in charge: the first listener, or whoever arrives when no admin is present.
+      if (!s.admins.some((id) => id in s.members)) {
+        s.admins = [...s.admins.filter((id) => id !== clientId), clientId].slice(-MAX_ADMINS);
+        bump = true;
+      }
       break;
     }
 
@@ -139,7 +237,7 @@ export function reduce(
     }
 
     case "next": {
-      if (advance(s, now)) bump = true;
+      if (advance(s, now, "manual")) bump = true;
       break;
     }
 
@@ -157,10 +255,14 @@ export function reduce(
 
     case "ended": {
       // Every device reports the end of a track; only the first report for the
-      // current track advances the queue, later ones see a different track and no-op.
+      // current track advances the queue. Later reports are ignored because the
+      // queue moved on, or (repeat one) because the restarted track has not
+      // played for 3s yet. `force` is used by a device whose video cannot play.
       const cur = s.queue[s.index];
       if (!cur || cur.qid !== action.qid) break;
-      if (advance(s, now)) bump = true;
+      if (!s.playback.playing) break;
+      if (!action.force && (now < s.playback.anchorMs || positionAt(s.playback, now) < 3000)) break;
+      if (advance(s, now, action.force ? "force" : "auto")) bump = true;
       break;
     }
 
@@ -172,8 +274,93 @@ export function reduce(
       bump = true;
       break;
     }
+
+    case "perm": {
+      if (!isAdmin || (action.value !== "everyone" && action.value !== "admins")) break;
+      if (s.perm !== action.value) {
+        s.perm = action.value;
+        bump = true;
+      }
+      break;
+    }
+
+    case "admin": {
+      if (!isAdmin || !(action.target in s.members)) break;
+      if (action.on && !s.admins.includes(action.target)) {
+        s.admins = [...s.admins, action.target].slice(-MAX_ADMINS);
+        bump = true;
+      } else if (!action.on && s.admins.includes(action.target)) {
+        const rest = s.admins.filter((id) => id !== action.target);
+        if (!rest.some((id) => id in s.members)) break; // never leave the room without an admin
+        s.admins = rest;
+        bump = true;
+      }
+      break;
+    }
+
+    case "gvol": {
+      const v = Math.round(clamp(num(action.value, 100), 0, 100));
+      if (v !== s.globalVolume) {
+        s.globalVolume = v;
+        bump = true;
+      }
+      break;
+    }
+
+    case "repeat": {
+      if (!["off", "all", "one"].includes(action.mode) || s.repeat === action.mode) break;
+      s.repeat = action.mode;
+      bump = true;
+      break;
+    }
+
+    case "shuffle": {
+      const on = action.on === true;
+      if (s.shuffle !== on) {
+        s.shuffle = on;
+        bump = true;
+      }
+      break;
+    }
+
+    case "pos": {
+      const m = s.members[clientId];
+      if (!m) break;
+      m.x = clamp(num(action.x, 0.5), 0, 1);
+      m.y = clamp(num(action.y, 0.5), 0, 1);
+      bump = true;
+      break;
+    }
+
+    case "spatial": {
+      const sp = s.spatial;
+      if (typeof action.on === "boolean" && action.on !== sp.on) {
+        sp.on = action.on;
+        sp.anchorMs = now;
+      }
+      if (action.mode === "rotate" || action.mode === "static") sp.mode = action.mode;
+      if (action.periodMs !== undefined) {
+        sp.periodMs = Math.round(clamp(num(action.periodMs, sp.periodMs), 3000, 60_000));
+        sp.anchorMs = now;
+      }
+      if (action.sx !== undefined) sp.sx = clamp(num(action.sx, sp.sx), 0, 1);
+      if (action.sy !== undefined) sp.sy = clamp(num(action.sy, sp.sy), 0, 1);
+      bump = true;
+      break;
+    }
   }
 
+  return finish(s, prev, clientId, now, bump, write);
+}
+
+function finish(
+  s: RoomState,
+  prev: RoomState,
+  clientId: string,
+  now: number,
+  bump: boolean,
+  write: boolean,
+): ReduceResult {
   if (s.members[clientId]) {
     s.members[clientId].seen = now;
     write = true;
@@ -193,11 +380,12 @@ export function applyAction(
   action: Action,
   now: number,
   newId: () => string,
+  country?: string,
 ): ReduceResult {
-  const presence = reduce(prev, clientId, { type: "ping" }, now, newId, name);
+  const presence = reduce(prev, clientId, { type: "ping" }, now, newId, name, country);
   if (action.type === "join" || action.type === "ping") {
-    return reduce(prev, clientId, action, now, newId, name);
+    return reduce(prev, clientId, action, now, newId, name, country);
   }
-  const result = reduce(presence.state, clientId, action, now, newId, name);
+  const result = reduce(presence.state, clientId, action, now, newId, name, country);
   return { state: result.state, write: presence.write || result.write };
 }

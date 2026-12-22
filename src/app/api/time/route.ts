@@ -1,3 +1,5 @@
+// Edge runtime: no cold start, answers close to the user, so clock-sync samples are accurate.
+export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 export function GET() {

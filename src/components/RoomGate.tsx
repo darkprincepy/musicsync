@@ -4,6 +4,10 @@ import { useEffect, useState } from "react";
 import { Logo } from "./Logo";
 import { Room } from "./Room";
 
+const ADJ = ["precious", "brave", "calm", "swift", "lucky", "mellow", "sunny", "cosmic", "groovy", "jolly", "silent", "witty", "fuzzy", "neon", "royal", "happy"];
+const ANIMAL = ["elk", "fox", "owl", "panda", "tiger", "otter", "koala", "falcon", "lynx", "heron", "bison", "gecko", "whale", "moose", "raven", "yak"];
+const randomName = () => `${ADJ[Math.floor(Math.random() * ADJ.length)]}-${ANIMAL[Math.floor(Math.random() * ANIMAL.length)]}`;
+
 /**
  * Asks for a display name first. The click doubles as the user gesture that
  * browsers require before audio is allowed to play.
@@ -21,9 +25,10 @@ export function RoomGate({ roomId }: { roomId: string }) {
         id = crypto.randomUUID();
         localStorage.setItem("musicsync-client", id);
       }
-      setName(localStorage.getItem("musicsync-name") ?? "");
+      setName(localStorage.getItem("musicsync-name") || randomName());
     } catch {
       id = crypto.randomUUID();
+      setName(randomName());
     }
     setClientId(id);
   }, []);

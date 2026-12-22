@@ -4,7 +4,7 @@ import type { Send } from "@/lib/useRoom";
 import type { RoomState } from "@/lib/types";
 import { fmt } from "./NowPlaying";
 
-export function QueuePanel({ state, send }: { state: RoomState; send: Send }) {
+export function QueuePanel({ state, send, canControl }: { state: RoomState; send: Send; canControl: boolean }) {
   if (state.queue.length === 0) {
     return (
       <div className="panel">
@@ -17,7 +17,7 @@ export function QueuePanel({ state, send }: { state: RoomState; send: Send }) {
       <ul className="list">
         {state.queue.map((t, i) => (
           <li key={t.qid} className={`row ${i === state.index ? "current" : ""}`}>
-            <button className="row-main" onClick={() => void send({ type: "select", index: i })}>
+            <button className="row-main" disabled={!canControl} onClick={() => void send({ type: "select", index: i })}>
               {t.thumb ? <img src={t.thumb} alt="" className="thumb" /> : <div className="thumb" />}
               <div className="grow">
                 <div className="row-title">{t.title}</div>
@@ -28,6 +28,7 @@ export function QueuePanel({ state, send }: { state: RoomState; send: Send }) {
             </button>
             <button
               className="icon-btn"
+              disabled={!canControl}
               onClick={() => void send({ type: "remove", qid: t.qid })}
               aria-label={`Remove ${t.title}`}
             >

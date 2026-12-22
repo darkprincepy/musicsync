@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { RoomState, SearchItem } from "./types";
+import type { Perm, Repeat, RoomState, SearchItem, SpatialMode } from "./types";
 
 export type ClientAction =
   | { type: "play" }
@@ -11,70 +11,107 @@ export type ClientAction =
   | { type: "seek"; positionMs: number }
   | { type: "select"; index: number }
   | { type: "remove"; qid: string }
-  | { type: "ended"; qid: string }
+  | { type: "ended"; qid: string; force?: boolean }
   | { type: "chat"; text: string }
-  | { type: "add"; item: SearchItem };
+  | { type: "add"; item: SearchItem }
+  | { type: "perm"; value: Perm }
+  | { type: "gvol"; value: number }
+  | { type: "repeat"; mode: Repeat }
+  | { type: "shuffle"; on: boolean }
+  | { type: "admin"; target: string; on: boolean }
+  | { type: "pos"; x: number; y: number }
+  | { type: "spatial"; on?: boolean; mode?: SpatialMode; periodMs?: number; sx?: number; sy?: number };
 
 export interface SendResult {
   ok: boolean;
   error?: string;
 }
 
+/** Clock-sync quality, shown in the Session tab. */
+export interface ClockStats {
+  /** server time minus this device's time, ms */
+  offset: number;
+  /** best (lowest) round trip, ms */
+  rtt: number;
+  /** estimated one-way latency, ms */
+  ol: number;
+  samples: number;
+  max: number;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const JSON_HEADERS = { "Content-Type": "application/json" };
+const MAX_SAMPLES = 16;
 
 export function useRoom(roomId: string, clientId: string, name: string) {
   const [state, setState] = useState<RoomState | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [clockReady, setClockReady] = useState(false);
+  const [clock, setClock] = useState<ClockStats | null>(null);
   const offsetRef = useRef(0);
   const versionRef = useRef(-1);
 
   /** Server time in ms, corrected by the measured clock offset. */
-  const serverNow = useCallback(() => Date.now() + offsetRef.current, []);
+  const serverNow = useCallback(() => performance.timeOrigin + performance.now() + offsetRef.current, []);
 
   const accept = useCallback((s: RoomState) => {
-    // Ignore responses that arrive out of order.
-    if (s.v < versionRef.current) return;
+    // Ignore responses that arrive out of order, or that we already have.
+    if (s.v <= versionRef.current) return;
     versionRef.current = s.v;
     setState(s);
   }, []);
 
-  // Clock sync: keep the sample with the smallest round trip (least network jitter).
+  // Clock sync (NTP style). Keeps a rolling window of samples and trusts the
+  // ones with the smallest round trip, because those have the least jitter.
   useEffect(() => {
     let stop = false;
-    async function measure(samples: number) {
-      let best: { rtt: number; offset: number } | null = null;
-      for (let i = 0; i < samples && !stop; i++) {
-        const t0 = Date.now();
+    const samples: { rtt: number; offset: number }[] = [];
+
+    function publish() {
+      if (samples.length === 0) return;
+      const sorted = [...samples].sort((a, b) => a.rtt - b.rtt);
+      const best = sorted.slice(0, Math.max(3, Math.ceil(sorted.length / 4)));
+      const offset = best.reduce((sum, x) => sum + x.offset, 0) / best.length;
+      offsetRef.current = offset;
+      setClock({
+        offset,
+        rtt: sorted[0].rtt,
+        ol: sorted[0].rtt / 2,
+        samples: samples.length,
+        max: MAX_SAMPLES,
+      });
+    }
+
+    async function measure(count: number, gap: number) {
+      for (let i = 0; i < count && !stop; i++) {
+        const t0 = performance.timeOrigin + performance.now();
         try {
-          const res = await fetch("/api/time", { cache: "no-store" });
+          const res = await fetch(`/api/time?t=${t0}`, { cache: "no-store" });
           const data = (await res.json()) as { now: number };
-          const t1 = Date.now();
+          const t1 = performance.timeOrigin + performance.now();
           const rtt = t1 - t0;
-          if (!best || rtt < best.rtt) best = { rtt, offset: data.now - (t0 + rtt / 2) };
+          samples.push({ rtt, offset: data.now - (t0 + rtt / 2) });
+          if (samples.length > MAX_SAMPLES) samples.shift();
+          if (i === 3 || i === count - 1) publish();
         } catch {
           /* ignore a failed sample */
         }
-        await sleep(250);
+        await sleep(gap);
       }
-      if (best && !stop) {
-        offsetRef.current = best.offset;
-        setClockReady(true);
-      }
+      publish();
     }
-    void measure(8);
-    const iv = setInterval(() => void measure(4), 60_000);
+
+    void measure(12, 120);
+    const iv = setInterval(() => void measure(4, 150), 30_000);
     return () => {
       stop = true;
       clearInterval(iv);
     };
   }, []);
 
-  // Join, then poll for changes. Presence pings piggyback every 10 seconds.
+  // Join, then long-poll for changes. Presence pings piggyback every 10 seconds.
   useEffect(() => {
     let stop = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ctrl = new AbortController();
     let lastPing = 0;
     let fails = 0;
 
@@ -83,37 +120,45 @@ export function useRoom(roomId: string, clientId: string, name: string) {
         method: "POST",
         headers: JSON_HEADERS,
         body: JSON.stringify({ clientId, name, type }),
+        signal: ctrl.signal,
       });
       const data = await res.json();
       return { res, data };
     }
 
     async function loop() {
-      if (stop) return;
-      try {
-        if (Date.now() - lastPing > 10_000) {
-          lastPing = Date.now();
-          const { res, data } = await post("ping");
-          if (res.status === 404) {
-            setError("Room not found or expired");
-            return;
+      while (!stop) {
+        try {
+          if (Date.now() - lastPing > 10_000) {
+            lastPing = Date.now();
+            const { res, data } = await post("ping");
+            if (res.status === 404) {
+              setError("Room not found or expired");
+              return;
+            }
+            if (res.ok) accept(data.state);
+          } else {
+            // The server holds this request until something changes (max ~8s).
+            const res = await fetch(`/api/rooms/${roomId}?since=${versionRef.current}&wait=1`, {
+              cache: "no-store",
+              signal: ctrl.signal,
+            });
+            if (res.status === 404) {
+              setError("Room not found or expired");
+              return;
+            }
+            const data = await res.json();
+            if (data.changed) accept(data.state);
           }
-          if (res.ok) accept(data.state);
-        } else {
-          const res = await fetch(`/api/rooms/${roomId}?since=${versionRef.current}`, { cache: "no-store" });
-          if (res.status === 404) {
-            setError("Room not found or expired");
-            return;
-          }
-          const data = await res.json();
-          if (data.changed) accept(data.state);
+          fails = 0;
+          // A short breather avoids a hot loop if the server answers instantly.
+          await sleep(document.hidden ? 1500 : 60);
+        } catch {
+          if (stop) return;
+          fails += 1;
+          await sleep(800 * Math.min(fails, 6));
         }
-        fails = 0;
-      } catch {
-        fails += 1;
       }
-      const base = document.hidden ? 4000 : 1500;
-      timer = setTimeout(() => void loop(), base * (1 + Math.min(fails, 4)));
     }
 
     async function boot() {
@@ -126,7 +171,7 @@ export function useRoom(roomId: string, clientId: string, name: string) {
         lastPing = Date.now();
         accept(data.state);
       } catch {
-        setError("Network error, please reload");
+        if (!stop) setError("Network error, please reload");
         return;
       }
       void loop();
@@ -135,7 +180,7 @@ export function useRoom(roomId: string, clientId: string, name: string) {
     void boot();
     return () => {
       stop = true;
-      if (timer) clearTimeout(timer);
+      ctrl.abort();
     };
   }, [roomId, clientId, name, accept]);
 
@@ -158,7 +203,7 @@ export function useRoom(roomId: string, clientId: string, name: string) {
     [roomId, clientId, name, accept],
   );
 
-  return { state, error, clockReady, serverNow, send };
+  return { state, error, clock, clockReady: clock !== null, serverNow, send };
 }
 
 export type Send = (action: ClientAction) => Promise<SendResult>;

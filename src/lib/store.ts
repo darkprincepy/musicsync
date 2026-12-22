@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { Redis } from "@upstash/redis";
-import { newRoom, type ReduceResult } from "./reducer";
+import { newRoom, normalizeRoom, type ReduceResult } from "./reducer";
 import type { RoomState } from "./types";
 
 const TTL_SECONDS = 60 * 60 * 24;
@@ -35,7 +35,7 @@ const roomKey = (id: string) => `musicsync:room:${id}`;
 
 export async function readRoom(id: string): Promise<RoomState | null> {
   const raw = await redis().get<string>(roomKey(id));
-  return raw ? (JSON.parse(raw) as RoomState) : null;
+  return raw ? normalizeRoom(JSON.parse(raw) as RoomState, Date.now()) : null;
 }
 
 export async function createRoom(): Promise<RoomState> {
@@ -55,7 +55,7 @@ export async function mutateRoom(id: string, fn: (s: RoomState) => ReduceResult)
   for (let attempt = 0; attempt < 6; attempt++) {
     const raw = await r.get<string>(roomKey(id));
     if (!raw) return null;
-    const result = fn(JSON.parse(raw) as RoomState);
+    const result = fn(normalizeRoom(JSON.parse(raw) as RoomState, Date.now()));
     if (!result.write) return result.state;
     const ok = await r.eval(CAS_SCRIPT, [roomKey(id)], [raw, JSON.stringify(result.state), String(TTL_SECONDS)]);
     if (Number(ok) === 1) return result.state;

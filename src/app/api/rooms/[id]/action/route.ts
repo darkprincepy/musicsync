@@ -58,7 +58,35 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         action = { type: "remove", qid: str(body.qid, 16) };
         break;
       case "ended":
-        action = { type: "ended", qid: str(body.qid, 16) };
+        action = { type: "ended", qid: str(body.qid, 16), force: body.force === true };
+        break;
+      case "perm":
+        action = { type: "perm", value: body.value === "admins" ? "admins" : "everyone" };
+        break;
+      case "gvol":
+        action = { type: "gvol", value: Number(body.value) };
+        break;
+      case "repeat":
+        action = { type: "repeat", mode: body.mode === "all" ? "all" : body.mode === "one" ? "one" : "off" };
+        break;
+      case "shuffle":
+        action = { type: "shuffle", on: body.on === true };
+        break;
+      case "admin":
+        action = { type: "admin", target: str(body.target, 64), on: body.on === true };
+        break;
+      case "pos":
+        action = { type: "pos", x: Number(body.x), y: Number(body.y) };
+        break;
+      case "spatial":
+        action = {
+          type: "spatial",
+          on: typeof body.on === "boolean" ? body.on : undefined,
+          mode: body.mode === "static" ? "static" : body.mode === "rotate" ? "rotate" : undefined,
+          periodMs: body.periodMs === undefined ? undefined : Number(body.periodMs),
+          sx: body.sx === undefined ? undefined : Number(body.sx),
+          sy: body.sy === undefined ? undefined : Number(body.sy),
+        };
         break;
       case "select":
         action = { type: "select", index: Number(body.index) };
@@ -79,7 +107,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         return json({ error: "Unknown action" }, 400);
     }
 
-    const state = await mutateRoom(id, (s) => applyAction(s, clientId, name, action, Date.now(), shortId));
+    // Vercel adds the visitor's country at the edge; used for the flag next to their name.
+    const rawCountry = req.headers.get("x-vercel-ip-country") ?? "";
+    const country = /^[A-Za-z]{2}$/.test(rawCountry) ? rawCountry.toUpperCase() : undefined;
+    const state = await mutateRoom(id, (s) => applyAction(s, clientId, name, action, Date.now(), shortId, country));
     if (!state) return json({ error: "Room not found" }, 404);
     return json({ state, now: Date.now() });
   } catch (e) {

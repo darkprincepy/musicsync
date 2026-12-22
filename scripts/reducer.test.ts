@@ -20,6 +20,7 @@ const track = (qid: string, durationMs = 200_000): Track => ({
 function run(s: RoomState, who: string, a: Action, now: number) {
   return applyAction(s, who, who, a, now, id).state;
 }
+const LATE = 400_000; // well past any track's end
 
 // join + first add auto-starts, scheduled in the future
 let s = newRoom("123456", T0);
@@ -62,7 +63,7 @@ assert.equal(r.queue[r.index].qid, "t2");
 r = run(r, "alice", { type: "remove", qid: "t2" }, tPause + 9000);
 assert.equal(r.queue[r.index].qid, "t3");
 // last track ending stops playback instead of looping
-r = run(r, "alice", { type: "ended", qid: "t3" }, tPause + 10_000);
+r = run(r, "alice", { type: "ended", qid: "t3" }, tPause + 9000 + LEAD_MS + 200_000);
 assert.equal(r.playback.playing, false);
 assert.equal(r.playback.positionMs, 0);
 // removing everything resets the room
@@ -88,5 +89,74 @@ assert.equal(c.chat.length, 50);
 assert.equal(c.chat[0].text, "m10");
 c = run(c, "alice", { type: "chat", text: "   " }, T0 + 100);
 assert.equal(c.chat.length, 50, "blank messages are ignored");
+
+// first listener is admin; "admins" permission blocks everyone else's controls
+let a = newRoom("222222", T0);
+a = run(a, "alice", { type: "join" }, T0);
+a = run(a, "bob", { type: "join" }, T0);
+assert.deepEqual(a.admins, ["alice"]);
+a = run(a, "alice", { type: "add", track: track("a1") }, T0 + 10);
+a = run(a, "alice", { type: "perm", value: "admins" }, T0 + 20);
+assert.equal(a.perm, "admins");
+const blocked = run(a, "bob", { type: "pause" }, T0 + 30);
+assert.equal(blocked.playback.playing, true, "non-admin cannot pause when perm=admins");
+assert.equal(run(a, "bob", { type: "perm", value: "everyone" }, T0 + 30).perm, "admins", "non-admin cannot change perm");
+const chatOk = run(a, "bob", { type: "chat", text: "hi" }, T0 + 30);
+assert.equal(chatOk.chat.length, 1, "chat is always allowed");
+a = run(a, "alice", { type: "admin", target: "bob", on: true }, T0 + 40);
+assert.deepEqual(a.admins, ["alice", "bob"]);
+assert.equal(run(a, "bob", { type: "pause" }, T0 + 50 + LEAD_MS).playback.playing, false, "promoted admin can pause");
+let lone = run(newRoom("333333", T0), "alice", { type: "join" }, T0);
+lone = run(lone, "alice", { type: "admin", target: "alice", on: false }, T0 + 1);
+assert.deepEqual(lone.admins, ["alice"], "cannot demote the last admin");
+
+// repeat one restarts the same track once, even when several devices report the end
+let rep = newRoom("444444", T0);
+rep = run(rep, "alice", { type: "join" }, T0);
+rep = run(rep, "alice", { type: "add", track: track("r1") }, T0);
+rep = run(rep, "alice", { type: "repeat", mode: "one" }, T0 + 1);
+const endT = T0 + LEAD_MS + 200_000;
+const restarted = run(rep, "alice", { type: "ended", qid: "r1" }, endT);
+assert.equal(restarted.index, 0);
+assert.equal(restarted.playback.positionMs, 0);
+assert.equal(restarted.playback.anchorMs, endT + LEAD_MS);
+const dup = run(restarted, "alice", { type: "ended", qid: "r1" }, endT + 900);
+assert.equal(dup.v, restarted.v, "late duplicate end report must not restart again");
+// repeat all wraps around, off stops
+rep = run(rep, "alice", { type: "add", track: track("r2") }, T0 + 2);
+rep = run(rep, "alice", { type: "repeat", mode: "all" }, T0 + 3);
+rep = run(rep, "alice", { type: "select", index: 1 }, T0 + 4);
+const wrapped = run(rep, "alice", { type: "ended", qid: "r2" }, T0 + 4 + LEAD_MS + 200_000);
+assert.equal(wrapped.index, 0, "repeat all wraps to the first track");
+// a track that cannot play is skipped immediately with force, and never loops on repeat one
+let bad = run(newRoom("555555", T0), "alice", { type: "join" }, T0);
+bad = run(bad, "alice", { type: "add", track: track("b1") }, T0);
+bad = run(bad, "alice", { type: "repeat", mode: "one" }, T0 + 1);
+bad = run(bad, "alice", { type: "ended", qid: "b1", force: true }, T0 + 2);
+assert.equal(bad.playback.playing, false, "single unplayable track stops instead of looping");
+// a track left "playing" for hours is finished by the first late report
+let stale = run(newRoom("666666", T0), "alice", { type: "join" }, T0);
+stale = run(stale, "alice", { type: "add", track: track("s1") }, T0);
+stale = run(stale, "alice", { type: "add", track: track("s2") }, T0);
+stale = run(stale, "alice", { type: "ended", qid: "s1" }, T0 + LATE * 100);
+assert.equal(stale.index, 1);
+// shuffle never repeats the current track back to back
+let sh = run(newRoom("777777", T0), "alice", { type: "join" }, T0);
+for (const q of ["x1", "x2", "x3", "x4"]) sh = run(sh, "alice", { type: "add", track: track(q) }, T0);
+sh = run(sh, "alice", { type: "shuffle", on: true }, T0 + 1);
+for (let i = 0; i < 30; i++) {
+  const before = sh.index;
+  sh = run(sh, "alice", { type: "next" }, T0 + 1000 + i * 7919);
+  assert.notEqual(sh.index, before);
+}
+// spatial + position are clamped
+let sp = run(newRoom("888888", T0), "alice", { type: "join" }, T0);
+sp = run(sp, "alice", { type: "spatial", on: true, periodMs: 1, sx: 9 }, T0 + 5);
+assert.equal(sp.spatial.on, true);
+assert.equal(sp.spatial.periodMs, 3000);
+assert.equal(sp.spatial.sx, 1);
+sp = run(sp, "alice", { type: "pos", x: -4, y: 0.25 }, T0 + 6);
+assert.equal(sp.members.alice.x, 0);
+assert.equal(sp.members.alice.y, 0.25);
 
 console.log("reducer tests passed");

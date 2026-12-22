@@ -40,31 +40,42 @@ interface Props {
   playback: Playback;
   serverNow: () => number;
   onEnded: (qid: string) => void;
+  /** Called when the video cannot be played on this device (removed, not embeddable...). */
+  onError: (qid: string) => void;
   volume: number;
+  /** Per-device timing nudge: positive plays this device that many ms ahead. */
+  nudgeMs: number;
 }
+
+const DRIFT_MS = 220; // re-seek when this far from the shared position
+const SETTLE_MIN_MS = 1500; // wait this long after a seek before judging its accuracy
+const MAX_COMP_MS = 1500;
 
 /**
  * Plays the room's current track in a YouTube embed and keeps it locked to the
  * shared playback anchor: it waits for scheduled starts and corrects drift.
  */
-export function Player({ track, playback, serverNow, onEnded, volume }: Props) {
+export function Player({ track, playback, serverNow, onEnded, onError, volume, nudgeMs }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<any>(null);
   const readyRef = useRef(false);
   const loadedQidRef = useRef<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastFixRef = useRef(0);
+  /** A seek is waiting to be judged: did the player land early or late? */
+  const fixPendingRef = useRef(false);
+  /** Learned seek/start latency: how late this device's player lands after a seek. */
+  const compRef = useRef(250);
 
-  const latest = useRef({ track, playback, serverNow, onEnded, volume });
-  latest.current = { track, playback, serverNow, onEnded, volume };
+  const latest = useRef({ track, playback, serverNow, onEnded, onError, volume, nudgeMs });
+  latest.current = { track, playback, serverNow, onEnded, onError, volume, nudgeMs };
 
   const apply = useCallback(() => {
     const p = playerRef.current;
     if (!p || !readyRef.current) return;
     clearTimeout(timerRef.current);
 
-    const { track: t, playback: pb, serverNow: nowFn, volume: vol } = latest.current;
-    p.setVolume(vol);
+    const { track: t, playback: pb, serverNow: nowFn, nudgeMs: nudge } = latest.current;
 
     if (!t) {
       if (loadedQidRef.current) {
@@ -75,8 +86,9 @@ export function Player({ track, playback, serverNow, onEnded, volume }: Props) {
     }
 
     const now = nowFn();
-    const wantMs = pb.playing ? pb.positionMs + Math.max(0, now - pb.anchorMs) : pb.positionMs;
-    const delay = pb.playing ? pb.anchorMs - now : 0;
+    const comp = compRef.current;
+    const wantMs = (pb.playing ? pb.positionMs + Math.max(0, now - pb.anchorMs) : pb.positionMs) + nudge;
+    const delay = pb.playing ? pb.anchorMs - nudge - now : 0;
     const changed = loadedQidRef.current !== t.qid;
     const state = p.getPlayerState();
 
@@ -86,30 +98,59 @@ export function Player({ track, playback, serverNow, onEnded, volume }: Props) {
       if (changed) {
         loadedQidRef.current = t.qid;
         p.cueVideoById({ videoId: t.ytId, startSeconds: startSec });
-      } else if (Math.abs(p.getCurrentTime() - startSec) > 0.4) {
+      } else if (Math.abs(p.getCurrentTime() - startSec) > 0.3) {
         p.seekTo(startSec, true);
       }
       if (state === PLAYING || state === BUFFERING) p.pauseVideo();
-      if (pb.playing) timerRef.current = setTimeout(() => p.playVideo(), delay);
+      // Start a little early: the player takes ~comp ms to actually produce sound.
+      if (pb.playing) {
+        timerRef.current = setTimeout(
+          () => {
+            lastFixRef.current = Date.now();
+            fixPendingRef.current = true;
+            p.playVideo();
+          },
+          Math.max(0, delay - Math.min(comp, 600)),
+        );
+      }
       return;
     }
 
     // Should be playing right now.
     if (changed) {
       loadedQidRef.current = t.qid;
-      p.loadVideoById({ videoId: t.ytId, startSeconds: wantMs / 1000 });
+      lastFixRef.current = Date.now();
+      fixPendingRef.current = true;
+      p.loadVideoById({ videoId: t.ytId, startSeconds: Math.max(0, wantMs + comp) / 1000 });
       return;
     }
     if (state === ENDED) return;
     if (state !== PLAYING && state !== BUFFERING) {
-      p.seekTo(wantMs / 1000, true);
+      // Give a freshly issued load/seek time to start before issuing another.
+      if (Date.now() - lastFixRef.current < 1500) return;
+      lastFixRef.current = Date.now();
+      fixPendingRef.current = true;
+      p.seekTo(Math.max(0, wantMs + comp) / 1000, true);
       p.playVideo();
       return;
     }
-    const driftMs = Math.abs(p.getCurrentTime() * 1000 - wantMs);
-    if (state === PLAYING && driftMs > 500 && Date.now() - lastFixRef.current > 3000) {
+    if (state !== PLAYING) return;
+
+    const signed = p.getCurrentTime() * 1000 - wantMs; // negative = this device is behind
+    const since = Date.now() - lastFixRef.current;
+
+    // Learn how late this device lands after a seek, so the next correction aims better.
+    if (fixPendingRef.current && since > SETTLE_MIN_MS) {
+      fixPendingRef.current = false;
+      if (Math.abs(signed) > 80) {
+        compRef.current = Math.min(MAX_COMP_MS, Math.max(0, compRef.current - signed * 0.6));
+      }
+    }
+
+    if (Math.abs(signed) > DRIFT_MS && since > 2000) {
       lastFixRef.current = Date.now();
-      p.seekTo(wantMs / 1000, true);
+      fixPendingRef.current = true;
+      p.seekTo(Math.max(0, wantMs + comp) / 1000, true);
     }
   }, []);
 
@@ -129,20 +170,26 @@ export function Player({ track, playback, serverNow, onEnded, volume }: Props) {
           disablekb: 1,
           rel: 0,
           modestbranding: 1,
+          fs: 0,
+          iv_load_policy: 3,
           origin: window.location.origin,
         },
         events: {
           onReady: () => {
             readyRef.current = true;
             apply();
+            playerRef.current?.setVolume?.(Math.round(latest.current.volume));
           },
           onStateChange: (e: { data: number }) => {
             if (e.data === ENDED && latest.current.track) latest.current.onEnded(latest.current.track.qid);
           },
+          onError: () => {
+            if (latest.current.track) latest.current.onError(latest.current.track.qid);
+          },
         },
       });
     });
-    const iv = setInterval(apply, 2000);
+    const iv = setInterval(apply, 500);
     return () => {
       cancelled = true;
       clearInterval(iv);
@@ -153,10 +200,16 @@ export function Player({ track, playback, serverNow, onEnded, volume }: Props) {
     };
   }, [apply]);
 
+  // Volume changes often (spatial audio moves it continuously), so it has its own cheap effect.
+  useEffect(() => {
+    if (readyRef.current) playerRef.current?.setVolume?.(Math.round(Math.min(100, Math.max(0, volume))));
+  }, [volume]);
+
   // Re-apply whenever the shared playback changes.
   useEffect(() => {
     apply();
-  }, [apply, track?.qid, playback.playing, playback.positionMs, playback.anchorMs, volume]);
+    if (readyRef.current) playerRef.current?.setVolume?.(Math.round(Math.min(100, Math.max(0, latest.current.volume))));
+  }, [apply, track?.qid, playback.playing, playback.positionMs, playback.anchorMs, nudgeMs]);
 
   return <div ref={hostRef} className="player-host" />;
 }

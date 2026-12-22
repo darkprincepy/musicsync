@@ -6,10 +6,11 @@ import type { RoomState } from "@/lib/types";
 
 export function ChatPanel({ state, send, clientId }: { state: RoomState; send: Send; clientId: string }) {
   const [text, setText] = useState("");
-  const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
   }, [state.chat.length]);
 
   function submit(e: React.FormEvent) {
@@ -22,7 +23,7 @@ export function ChatPanel({ state, send, clientId }: { state: RoomState; send: S
 
   return (
     <div className="panel chat">
-      <div className="messages">
+      <div className="messages" ref={listRef}>
         {state.chat.length === 0 && <p className="empty">No messages yet. Say hi.</p>}
         {state.chat.map((m) => (
           <div key={m.id} className={`msg ${m.clientId === clientId ? "mine" : ""}`}>
@@ -30,7 +31,6 @@ export function ChatPanel({ state, send, clientId }: { state: RoomState; send: S
             <span>{m.text}</span>
           </div>
         ))}
-        <div ref={endRef} />
       </div>
       <form onSubmit={submit} className="search-row">
         <input
