@@ -7,7 +7,7 @@ export const maxDuration = 25;
 
 /** How long a request may wait for a change, and how often it re-checks the room. */
 const MAX_WAIT_MS = 8000;
-const CHECK_EVERY_MS = 250;
+const CHECK_EVERY_MS = 350;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

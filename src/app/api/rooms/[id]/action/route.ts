@@ -63,11 +63,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       case "perm":
         action = { type: "perm", value: body.value === "admins" ? "admins" : "everyone" };
         break;
-      case "rgb": {
-        const v = body.value ?? {};
-        action = { type: "rgb", value: { on: v.on === true, hue: v.hue === "sunset" || v.hue === "ocean" ? v.hue : "rainbow", bpm: Number(v.bpm), width: Number(v.width) } };
-        break;
-      }
       case "gvol":
         action = { type: "gvol", value: Number(body.value) };
         break;

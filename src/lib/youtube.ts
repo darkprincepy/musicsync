@@ -4,12 +4,11 @@ import type { SearchItem } from "./types";
 const API = "https://www.googleapis.com/youtube/v3";
 const MAX_DURATION_MS = 20 * 60 * 1000;
 
-function apiKeys(): string[] {
-  const keys = (process.env.YOUTUBE_API_KEY ?? "").split(",").map((k) => k.trim()).filter(Boolean);
-  if (!keys.length) throw new ConfigError("YOUTUBE_API_KEY is not set on the server.");
-  return keys;
+function apiKey(): string {
+  const k = process.env.YOUTUBE_API_KEY;
+  if (!k) throw new ConfigError("YOUTUBE_API_KEY is not set on the server.");
+  return k;
 }
-let keyIndex = 0;
 
 function decode(s: string): string {
   return s
@@ -33,19 +32,13 @@ export function extractVideoId(input: string): string | null {
   return m ? m[1] : null;
 }
 
-/** Tries each key in turn when one is out of quota or rejected. */
 async function getJson(url: string): Promise<any> {
-  const keys = apiKeys();
-  let last = "";
-  for (let i = 0; i < keys.length; i++) {
-    const res = await fetch(`${url}&key=${keys[keyIndex % keys.length]}`, { cache: "no-store" });
-    if (res.ok) return res.json();
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) {
     const text = await res.text();
-    last = `YouTube API ${res.status}: ${text.slice(0, 160)}`;
-    if (![400, 403, 429].includes(res.status) || !/quota|rateLimit|keyInvalid|API key/i.test(text)) break;
-    keyIndex++;
+    throw new Error(`YouTube API ${res.status}: ${text.slice(0, 160)}`);
   }
-  throw new Error(last);
+  return res.json();
 }
 
 interface YtVideo {
@@ -56,7 +49,7 @@ interface YtVideo {
 
 async function videosByIds(ids: string[]): Promise<SearchItem[]> {
   if (ids.length === 0) return [];
-  const data = await getJson(`${API}/videos?part=snippet,contentDetails&id=${ids.join(",")}`);
+  const data = await getJson(`${API}/videos?part=snippet,contentDetails&id=${ids.join(",")}&key=${apiKey()}`);
   return (data.items as YtVideo[])
     .map((v) => ({
       id: v.id,
@@ -78,6 +71,7 @@ async function searchIds(q: string, max: number): Promise<string[]> {
     videoCategoryId: "10",
     maxResults: String(max),
     q,
+    key: apiKey(),
   });
   const data = await getJson(`${API}/search?${params.toString()}`);
   return (data.items as { id: { videoId: string } }[]).map((i) => i.id.videoId);

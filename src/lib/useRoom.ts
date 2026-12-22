@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Perm, Repeat, RoomState, Rgb, SearchItem, SpatialMode } from "./types";
+import type { Perm, Repeat, RoomState, SearchItem, SpatialMode } from "./types";
 
 export type ClientAction =
   | { type: "play" }
@@ -15,7 +15,6 @@ export type ClientAction =
   | { type: "chat"; text: string }
   | { type: "add"; item: SearchItem }
   | { type: "perm"; value: Perm }
-  | { type: "rgb"; value: Rgb }
   | { type: "gvol"; value: number }
   | { type: "repeat"; mode: Repeat }
   | { type: "shuffle"; on: boolean }
@@ -187,12 +186,6 @@ export function useRoom(roomId: string, clientId: string, name: string) {
 
   const send = useCallback(
     async (action: ClientAction): Promise<SendResult> => {
-      // Show toggles immediately; put the old value back if the server refuses.
-      const patch: Partial<RoomState> | null =
-        action.type === "perm" ? { perm: action.value } : action.type === "rgb" ? { rgb: action.value } : null;
-      let before: RoomState | null = null;
-      if (patch) setState((s) => ((before = s), s && { ...s, ...patch }));
-      const undo = () => patch && before && setState((s) => (s && s.v === before!.v ? before : s));
       try {
         const res = await fetch(`/api/rooms/${roomId}/action`, {
           method: "POST",
@@ -200,14 +193,10 @@ export function useRoom(roomId: string, clientId: string, name: string) {
           body: JSON.stringify({ clientId, name, ...action }),
         });
         const data = await res.json();
-        if (!res.ok) {
-          undo();
-          return { ok: false, error: data.error ?? "Request failed" };
-        }
+        if (!res.ok) return { ok: false, error: data.error ?? "Request failed" };
         accept(data.state);
         return { ok: true };
       } catch {
-        undo();
         return { ok: false, error: "Network error" };
       }
     },

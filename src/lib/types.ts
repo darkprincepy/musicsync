@@ -86,7 +86,6 @@ export interface RoomState {
   perm: Perm;
   /** Room-wide volume, applied by devices that have "sync" switched on. */
   globalVolume: number;
-  rgb?: Rgb;
   repeat: Repeat;
   shuffle: boolean;
   spatial: Spatial;
@@ -94,7 +93,6 @@ export interface RoomState {
 
 /** Actions the reducer understands (already validated by the API route). */
 export type Action =
-  | { type: "rgb"; value: Rgb }
   | { type: "join" }
   | { type: "ping" }
   | { type: "add"; track: Track }
@@ -114,10 +112,3 @@ export type Action =
   | { type: "admin"; target: string; on: boolean }
   | { type: "pos"; x: number; y: number }
   | { type: "spatial"; on?: boolean; mode?: SpatialMode; periodMs?: number; sx?: number; sy?: number };
-
-export interface Rgb {
-  on: boolean;
-  hue: "rainbow" | "sunset" | "ocean";
-  bpm: number;
-  width: number;
-}

@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Send } from "@/lib/useRoom";
-import { motion } from "framer-motion";
 import type { SearchItem, Source } from "@/lib/types";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
+import { fmt } from "./NowPlaying";
 
 const SOURCES = [
   { id: "youtube" as Source, label: "YouTube" },
@@ -13,19 +13,65 @@ const SOURCES = [
 ];
 
 const SUGGEST_DELAY = 90; // ms after the last keystroke
+const RESULTS_DELAY = 380; // ms after the last keystroke
 const LINK = /(youtu\.be\/|youtube\.com\/|open\.spotify\.com\/)/;
 
 // Module-level caches: going back to a query you already typed is instant.
 const suggestCache = new Map<string, string[]>();
+const resultCache = new Map<string, SearchItem[]>();
 
 export function SearchPanel({ send }: { send: Send }) {
   const [source, setSource] = useState<Source>("youtube");
   const [q, setQ] = useState("");
   const [focused, setFocused] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
+  const [items, setItems] = useState<SearchItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [adding, setAdding] = useState<string | null>(null);
+  const [added, setAdded] = useState<Record<string, boolean>>({});
+
+  const searchCtrl = useRef<AbortController | null>(null);
   const suggestCtrl = useRef<AbortController | null>(null);
+  const lastRun = useRef("");
+
+  async function runSearch(query: string, src: Source, force = false) {
+    const text = query.trim();
+    if (text.length < 2) return;
+    const key = `${src}:${text.toLowerCase()}`;
+    if (!force && lastRun.current === key) return;
+    lastRun.current = key;
+    searchCtrl.current?.abort();
+
+    const cached = resultCache.get(key);
+    if (cached) {
+      setItems(cached);
+      setError(cached.length === 0 ? "No results" : "");
+      setLoading(false);
+      return;
+    }
+
+    const ctrl = new AbortController();
+    searchCtrl.current = ctrl;
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/search?source=${src}&q=${encodeURIComponent(text)}`, { signal: ctrl.signal });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Search failed");
+      const list = data.items as SearchItem[];
+      resultCache.set(key, list);
+      setItems(list);
+      if (list.length === 0) setError("No results");
+    } catch (err) {
+      if (ctrl.signal.aborted) return; // a newer keystroke replaced this search
+      lastRun.current = "";
+      setItems([]);
+      setError(err instanceof Error ? err.message : "Search failed");
+    } finally {
+      if (searchCtrl.current === ctrl) setLoading(false);
+    }
+  }
 
   // Type-ahead suggestions: free (no YouTube quota), so they update on every keystroke.
   useEffect(() => {
@@ -56,33 +102,42 @@ export function SearchPanel({ send }: { send: Send }) {
     return () => clearTimeout(t);
   }, [q]);
 
-  /** Finds the best match for the text or link and adds it straight to the queue. */
-  async function addBest(text: string) {
-    const query = text.trim();
-    if (query.length < 2 || busy) return;
-    setBusy(true);
-    setFocused(false);
-    setNote("");
-    try {
-      const res = await fetch(`/api/search?source=${source}&q=${encodeURIComponent(query)}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Search failed");
-      const item = (data.items as SearchItem[])[0];
-      if (!item) throw new Error("No song found");
-      const result = await send({ type: "add", item });
-      if (!result.ok) throw new Error(result.error ?? "Could not add");
-      setNote(`Added: ${item.title}`);
-      setQ("");
-    } catch (err) {
-      setNote(err instanceof Error ? err.message : "Search failed");
-    } finally {
-      setBusy(false);
+  // Live results: search a moment after typing stops, no button press needed.
+  useEffect(() => {
+    const text = q.trim();
+    if (text.length < 2) {
+      searchCtrl.current?.abort();
+      lastRun.current = "";
+      setItems([]);
+      setError("");
+      setLoading(false);
+      return;
     }
-  }
+    const wait = LINK.test(text) ? 0 : RESULTS_DELAY;
+    const t = setTimeout(() => void runSearch(text, source), wait);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, source]);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    void addBest(q);
+    setFocused(false);
+    void runSearch(q, source, true);
+  }
+
+  function pickSuggestion(text: string) {
+    setQ(text);
+    setFocused(false);
+    void runSearch(text, source, true);
+  }
+
+  async function add(item: SearchItem) {
+    const key = `${item.source}:${item.id}`;
+    setAdding(key);
+    const result = await send({ type: "add", item });
+    setAdding(null);
+    if (result.ok) setAdded((a) => ({ ...a, [key]: true }));
+    else setError(result.error ?? "Could not add");
   }
 
   const showSuggestions = focused && suggestions.length > 0 && q.trim().length > 0;
@@ -93,7 +148,12 @@ export function SearchPanel({ send }: { send: Send }) {
         variant="seg"
         items={SOURCES}
         value={source}
-        onChange={setSource}
+        onChange={(s) => {
+          setSource(s);
+          setItems([]);
+          setError("");
+          lastRun.current = "";
+        }}
         label="Music source"
       />
 
@@ -126,8 +186,8 @@ export function SearchPanel({ send }: { send: Send }) {
             </button>
           )}
         </div>
-        <button className="btn" disabled={busy}>
-          {busy ? <span className="spin" /> : "Add"}
+        <button className="btn" disabled={loading && !items.length}>
+          {loading ? <span className="spin" /> : "Search"}
         </button>
       </form>
 
@@ -140,7 +200,7 @@ export function SearchPanel({ send }: { send: Send }) {
                 role="option"
                 aria-selected={false}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void addBest(s)}
+                onClick={() => pickSuggestion(s)}
               >
                 <Icon name="search" size={14} />
                 <span>{s}</span>
@@ -150,12 +210,31 @@ export function SearchPanel({ send }: { send: Send }) {
         </ul>
       )}
 
-      {note && (
-        <motion.p key={note} className="note" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}>
-          {note}
-        </motion.p>
+      {error && <p className="note">{error}</p>}
+      {source === "spotify" && (
+        <p className="hint">Spotify tracks are matched to the closest YouTube version for playback.</p>
       )}
-      {!q.trim() && <p className="empty small">Type a song and tap a suggestion to add it.</p>}
+      {!q.trim() && !items.length && <p className="empty small">Start typing, songs show up as you type.</p>}
+
+      <ul className={`list ${loading && items.length ? "stale" : ""}`}>
+        {items.map((item) => {
+          const key = `${item.source}:${item.id}`;
+          return (
+            <li key={key} className="row">
+              {item.thumb ? <img src={item.thumb} alt="" className="thumb" loading="lazy" /> : <div className="thumb" />}
+              <div className="grow">
+                <div className="row-title">{item.title}</div>
+                <div className="row-sub">
+                  {item.artist} · {fmt(item.durationMs)}
+                </div>
+              </div>
+              <button className="btn small" disabled={adding === key} onClick={() => void add(item)}>
+                {added[key] ? "Added" : adding === key ? "…" : "Add"}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
