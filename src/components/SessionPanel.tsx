@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import type { ClockStats, Send } from "@/lib/useRoom";
 import { useMetronome } from "@/lib/useMetronome";
+import { setMetro, useMetroState } from "@/lib/metroStore";
 import type { Perm, RoomState } from "@/lib/types";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
@@ -57,8 +58,8 @@ export function SessionPanel(p: Props) {
   const [qr, setQr] = useState(false);
   const [draft, setDraft] = useState(p.name);
   useEffect(() => setDraft(p.name), [p.name]);
-  const [metro, setMetro] = useState(false);
-  const [bpm, setBpm] = useState(100);
+  const { on: metro, bpm } = useMetroState();
+  const setBpm = (v: number) => setMetro({ bpm: v });
   useMetronome(metro, bpm, serverNow);
 
   const people = Object.keys(state.members).length;
@@ -181,7 +182,7 @@ export function SessionPanel(p: Props) {
           If this device sounds late (Bluetooth speakers do), press + to play it earlier. Only affects this device.
         </p>
         <div className="metro-row">
-          <button className={`chip mono ${metro ? "lit" : ""}`} onClick={() => setMetro((m) => !m)} aria-pressed={metro}>
+          <button className={`chip mono ${metro ? "lit" : ""}`} onClick={() => setMetro({ on: !metro })} aria-pressed={metro}>
             <Icon name="metronome" size={16} />
             metronome
           </button>
@@ -201,7 +202,12 @@ export function SessionPanel(p: Props) {
             </label>
           )}
         </div>
-        {metro && <p className="hint">Every device with the metronome on clicks at the same moment. Use it to hear sync errors.</p>}
+        {metro && (
+          <p className="hint">
+            Every device with the metronome on clicks at the same moment. Use it to hear sync errors.
+            {state.rgb.on && state.rgb.beatMetro ? " The edge lighting pulses on every click." : ""}
+          </p>
+        )}
       </Section>
 
       <Section

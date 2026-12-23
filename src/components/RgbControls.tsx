@@ -7,6 +7,15 @@ import { useThrottled } from "@/lib/useThrottled";
 import type { Rgb, RgbMode } from "@/lib/types";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
+import { useMetroState } from "@/lib/metroStore";
+
+function Switch({ on, disabled, onClick, label }: { on: boolean; disabled?: boolean; onClick: () => void; label: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} className={`switch ${on ? "on" : ""}`} disabled={disabled} onClick={onClick}>
+      <i />
+    </button>
+  );
+}
 
 /** Round button with a spinning RGB ring; click to switch the room's edge lighting on or off. */
 export function RgbButton({ on, disabled, onClick }: { on: boolean; disabled?: boolean; onClick: () => void }) {
@@ -118,7 +127,8 @@ interface PanelProps {
 
 export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose }: PanelProps) {
   const taps = useRef<number[]>([]);
-  const set = (patch: Partial<Omit<Rgb, "anchorMs">>) => void send({ type: "rgb", ...patch });
+  const set = (patch: Partial<Omit<Rgb, "anchorMs">> & { align?: boolean }) => void send({ type: "rgb", ...patch });
+  const metro = useMetroState();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -202,30 +212,52 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
 
         <GlassNav variant="seg" items={MODES} value={rgb.mode} onChange={(m) => set({ mode: m })} disabled={lock} label="Lighting mode" />
 
-        {rgb.mode === "pulse" ? (
+        {(rgb.mode === "rainbow" || rgb.mode === "chase") && (
+          <>
+            <Slider label="Speed" value={rgb.speed} min={1} max={10} disabled={lock} onChange={(v) => set({ speed: v })} />
+            <div className="rgb-row">
+              <span>Reverse direction</span>
+              <Switch on={rgb.reverse} disabled={lock} label="Reverse direction" onClick={() => set({ reverse: !rgb.reverse })} />
+            </div>
+          </>
+        )}
+
+        {usesHue && <Slider label="Colour" value={rgb.hue} min={0} max={360} unit="°" hue disabled={lock} onChange={(v) => set({ hue: v })} />}
+        <Slider label="Saturation" value={rgb.sat} min={0} max={100} unit="%" disabled={lock} onChange={(v) => set({ sat: v })} />
+        <Slider label="Brightness" value={rgb.brightness} min={10} max={100} unit="%" disabled={lock} onChange={(v) => set({ brightness: v })} />
+        <Slider label="Edge thickness" value={rgb.width} min={2} max={30} unit="px" disabled={lock} onChange={(v) => set({ width: v })} />
+        <Slider label="Glow" value={rgb.glow} min={0} max={60} unit="px" disabled={lock} onChange={(v) => set({ glow: v })} />
+
+        <div className="rgb-sep" />
+        <div className="rgb-row">
+          <span>Pulse to the beat</span>
+          <Switch on={rgb.beat || rgb.mode === "pulse"} disabled={lock || rgb.mode === "pulse"} label="Pulse to the beat" onClick={() => set({ beat: !rgb.beat })} />
+        </div>
+        {(rgb.beat || rgb.mode === "pulse") && (
           <>
             <Slider label="Beat (BPM)" value={rgb.bpm} min={40} max={200} disabled={lock} onChange={(v) => set({ bpm: v })} />
             <div className="rgb-actions">
               <button type="button" className="chip" disabled={lock} onClick={tapTempo}>
                 Tap tempo
               </button>
-              <button type="button" className="chip" disabled={lock} onClick={() => set({ mode: "pulse" })} title="Restart the beat now, on every device">
+              <button type="button" className="chip" disabled={lock} onClick={() => set({ align: true })} title="Restart the beat now, on every device">
                 Align beat
               </button>
               <span className="hint">Tap along with the song, then press Align on the first beat.</span>
             </div>
+            <Slider label="Beat depth" value={rgb.beatDepth} min={0} max={100} unit="%" disabled={lock} onChange={(v) => set({ beatDepth: v })} />
+            <Slider label="Beat snap" value={rgb.beatDecay} min={1} max={10} disabled={lock} onChange={(v) => set({ beatDecay: v })} />
           </>
-        ) : (
-          (rgb.mode === "rainbow" || rgb.mode === "chase") && (
-            <Slider label="Speed" value={rgb.speed} min={1} max={10} disabled={lock} onChange={(v) => set({ speed: v })} />
-          )
         )}
-
-        {usesHue && <Slider label="Colour" value={rgb.hue} min={0} max={360} unit="°" hue disabled={lock} onChange={(v) => set({ hue: v })} />}
-        <Slider label="Brightness" value={rgb.brightness} min={10} max={100} unit="%" disabled={lock} onChange={(v) => set({ brightness: v })} />
-        <Slider label="Edge thickness" value={rgb.width} min={2} max={30} unit="px" disabled={lock} onChange={(v) => set({ width: v })} />
-        <Slider label="Glow" value={rgb.glow} min={0} max={60} unit="px" disabled={lock} onChange={(v) => set({ glow: v })} />
-
+        <div className="rgb-row">
+          <span>
+            Pulse on metronome
+            {metro.on ? <em className="live"> · following {metro.bpm} bpm</em> : ""}
+          </span>
+          <Switch on={rgb.beatMetro} disabled={lock} label="Pulse on metronome" onClick={() => set({ beatMetro: !rgb.beatMetro })} />
+        </div>
+        <p className="hint">Turn on the metronome in Session; the lights then flash exactly on each click (the click sound is unchanged).</p>
+        <div className="rgb-sep" />
         <div className="rgb-row">
           <span>Show on this device</span>
           <button
@@ -238,6 +270,18 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
             <i />
           </button>
         </div>
+        <motion.button
+          type="button"
+          className="chip reset-btn"
+          disabled={lock}
+          whileTap={{ scale: 0.95 }}
+          onClick={() => {
+            set({ reset: true });
+            setShowHere(true);
+          }}
+        >
+          <Icon name="x" size={14} /> Reset everything to default
+        </motion.button>
       </motion.div>
     </>
   );

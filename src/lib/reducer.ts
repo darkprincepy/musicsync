@@ -34,6 +34,12 @@ const defaultRgb = (now: number): Rgb => ({
   glow: 24,
   hue: 280,
   bpm: 100,
+  sat: 100,
+  reverse: false,
+  beat: false,
+  beatDepth: 70,
+  beatDecay: 5,
+  beatMetro: true,
   anchorMs: now,
 });
 
@@ -65,7 +71,7 @@ export function normalizeRoom(s: RoomState, now: number): RoomState {
   s.repeat ??= "off";
   s.shuffle ??= false;
   s.spatial ??= defaultSpatial(now);
-  s.rgb ??= defaultRgb(now);
+  s.rgb = { ...defaultRgb(now), ...(s.rgb ?? {}) };
   for (const m of Object.values(s.members)) {
     m.x ??= 0.5;
     m.y ??= 0.5;
@@ -348,10 +354,18 @@ export function reduce(
     }
 
     case "rgb": {
+      if (action.reset) {
+        s.rgb = { ...defaultRgb(now), on: s.rgb.on };
+        bump = true;
+        break;
+      }
       const r = s.rgb;
+      for (const k of ["reverse", "beat", "beatMetro"] as const) {
+        if (typeof action[k] === "boolean") r[k] = action[k]!;
+      }
       if (typeof action.on === "boolean") r.on = action.on;
       if (["rainbow", "chase", "pulse", "solid"].includes(action.mode as string)) r.mode = action.mode!;
-      const setNum = (key: "speed" | "brightness" | "width" | "glow" | "hue" | "bpm", lo: number, hi: number) => {
+      const setNum = (key: "speed" | "brightness" | "width" | "glow" | "hue" | "bpm" | "sat" | "beatDepth" | "beatDecay", lo: number, hi: number) => {
         const v = action[key];
         if (v !== undefined) r[key] = Math.round(clamp(num(v, r[key]), lo, hi));
       };
@@ -361,7 +375,10 @@ export function reduce(
       setNum("glow", 0, 60);
       setNum("hue", 0, 360);
       setNum("bpm", 40, 200);
-      if (action.on !== undefined || action.mode !== undefined) r.anchorMs = now;
+      setNum("sat", 0, 100);
+      setNum("beatDepth", 0, 100);
+      setNum("beatDecay", 1, 10);
+      if (action.on !== undefined || action.mode !== undefined || action.align) r.anchorMs = now;
       bump = true;
       break;
     }

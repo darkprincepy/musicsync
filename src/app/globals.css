@@ -1900,3 +1900,8 @@ html.theme-fade *::after {
   -webkit-backdrop-filter: blur(1px) saturate(1.3);
   backdrop-filter: blur(1px) saturate(1.3);
 }
+
+.rgb-sep { height: 1px; background: rgb(var(--ov) / 0.12); margin: 6px 0; }
+.rgb-panel .live { color: var(--accent); font-style: normal; font-size: 12px; }
+.rgb-panel .reset-btn { width: 100%; justify-content: center; margin-top: 8px; }
+.rgb-panel { max-height: calc(100dvh - 120px); overflow-y: auto; overscroll-behavior: contain; }

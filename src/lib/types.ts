@@ -53,6 +53,18 @@ export interface Rgb {
   hue: number;
   /** 40..200, beat rate for pulse mode */
   bpm: number;
+  /** 0..100 colour saturation */
+  sat: number;
+  /** spin the other way */
+  reverse: boolean;
+  /** pulse every mode to the beat */
+  beat: boolean;
+  /** 0..100 how deep the beat pulse dips/peaks */
+  beatDepth: number;
+  /** 1..10 how quickly each beat fades (higher = snappier) */
+  beatDecay: number;
+  /** when a device's metronome is on, pulse on its clicks (same BPM grid) */
+  beatMetro: boolean;
   anchorMs: number;
 }
 
@@ -142,5 +154,13 @@ export type Action =
       glow?: number;
       hue?: number;
       bpm?: number;
+      sat?: number;
+      reverse?: boolean;
+      beat?: boolean;
+      beatDepth?: number;
+      beatDecay?: number;
+      beatMetro?: boolean;
+      reset?: boolean;
+      align?: boolean;
     }
   | { type: "spatial"; on?: boolean; mode?: SpatialMode; periodMs?: number; sx?: number; sy?: number };

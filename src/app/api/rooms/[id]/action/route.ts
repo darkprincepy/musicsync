@@ -91,6 +91,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           glow: n(body.glow),
           hue: n(body.hue),
           bpm: n(body.bpm),
+          sat: n(body.sat),
+          beatDepth: n(body.beatDepth),
+          beatDecay: n(body.beatDecay),
+          reverse: typeof body.reverse === "boolean" ? body.reverse : undefined,
+          beat: typeof body.beat === "boolean" ? body.beat : undefined,
+          beatMetro: typeof body.beatMetro === "boolean" ? body.beatMetro : undefined,
+          align: body.align === true ? true : undefined,
+          reset: body.reset === true ? true : undefined,
         };
         break;
       }

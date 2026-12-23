@@ -172,4 +172,23 @@ assert.equal(rg.rgb.bpm, 40);
 rg = run(rg, "alice", { type: "perm", value: "admins" }, T0 + 20);
 assert.equal(run(rg, "bob", { type: "rgb", on: false }, T0 + 30).rgb.on, true, "non-admin cannot toggle rgb when perm=admins");
 
+// beat options clamp, align keeps mode, reset restores defaults but keeps on
+let rb = run(newRoom("888888", T0), "alice", { type: "join" }, T0);
+rb = run(rb, "alice", { type: "rgb", on: true, mode: "solid", beat: true, beatDepth: 500, beatDecay: 0, sat: -5, reverse: true, beatMetro: false }, T0 + 5);
+assert.equal(rb.rgb.beat, true);
+assert.equal(rb.rgb.beatDepth, 100);
+assert.equal(rb.rgb.beatDecay, 1);
+assert.equal(rb.rgb.sat, 0);
+assert.equal(rb.rgb.reverse, true);
+assert.equal(rb.rgb.beatMetro, false);
+rb = run(rb, "alice", { type: "rgb", align: true }, T0 + 99);
+assert.equal(rb.rgb.mode, "solid");
+assert.equal(rb.rgb.anchorMs, T0 + 99);
+rb = run(rb, "alice", { type: "rgb", reset: true }, T0 + 120);
+assert.equal(rb.rgb.on, true, "reset keeps lights on");
+assert.equal(rb.rgb.mode, "rainbow");
+assert.equal(rb.rgb.beat, false);
+assert.equal(rb.rgb.sat, 100);
+assert.equal(rb.rgb.beatMetro, true);
+
 console.log("reducer tests passed");

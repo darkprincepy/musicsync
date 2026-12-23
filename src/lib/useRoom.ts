@@ -32,6 +32,14 @@ export type ClientAction =
       glow?: number;
       hue?: number;
       bpm?: number;
+      sat?: number;
+      reverse?: boolean;
+      beat?: boolean;
+      beatDepth?: number;
+      beatDecay?: number;
+      beatMetro?: boolean;
+      reset?: boolean;
+      align?: boolean;
     }
   | { type: "spatial"; on?: boolean; mode?: SpatialMode; periodMs?: number; sx?: number; sy?: number };
 
