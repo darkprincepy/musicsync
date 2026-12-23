@@ -1,10 +1,10 @@
-import type { Action, Playback, RoomState, Spatial } from "./types";
+import type { Action, Playback, Rgb, RoomState, Spatial } from "./types";
 
 /**
  * How far in the future a play command is anchored so every device can catch it.
- * Devices poll every ~0.4s (long-poll), so 1.5s covers poll delay + a slow 4G round trip.
+ * Devices hear about a change within ~0.3s (long-poll) plus half their round trip, so 1s is enough.
  */
-export const LEAD_MS = 1500;
+export const LEAD_MS = 1000;
 export const MEMBER_TTL_MS = 45_000;
 export const MAX_QUEUE = 100;
 export const MAX_CHAT = 50;
@@ -25,6 +25,18 @@ const defaultSpatial = (now: number): Spatial => ({
   sy: 0.2,
 });
 
+const defaultRgb = (now: number): Rgb => ({
+  on: false,
+  mode: "rainbow",
+  speed: 4,
+  brightness: 85,
+  width: 8,
+  glow: 24,
+  hue: 280,
+  bpm: 100,
+  anchorMs: now,
+});
+
 export function newRoom(id: string, now: number): RoomState {
   return {
     id,
@@ -41,6 +53,7 @@ export function newRoom(id: string, now: number): RoomState {
     repeat: "off",
     shuffle: false,
     spatial: defaultSpatial(now),
+    rgb: defaultRgb(now),
   };
 }
 
@@ -52,6 +65,7 @@ export function normalizeRoom(s: RoomState, now: number): RoomState {
   s.repeat ??= "off";
   s.shuffle ??= false;
   s.spatial ??= defaultSpatial(now);
+  s.rgb ??= defaultRgb(now);
   for (const m of Object.values(s.members)) {
     m.x ??= 0.5;
     m.y ??= 0.5;
@@ -120,6 +134,7 @@ const CONTROL_ACTIONS = new Set([
   "shuffle",
   "gvol",
   "spatial",
+  "rgb",
 ]);
 
 /** Applies one action. Pure: returns a new state, never mutates `prev`. */
@@ -328,6 +343,25 @@ export function reduce(
       if (!m) break;
       m.x = clamp(num(action.x, 0.5), 0, 1);
       m.y = clamp(num(action.y, 0.5), 0, 1);
+      bump = true;
+      break;
+    }
+
+    case "rgb": {
+      const r = s.rgb;
+      if (typeof action.on === "boolean") r.on = action.on;
+      if (["rainbow", "chase", "pulse", "solid"].includes(action.mode as string)) r.mode = action.mode!;
+      const setNum = (key: "speed" | "brightness" | "width" | "glow" | "hue" | "bpm", lo: number, hi: number) => {
+        const v = action[key];
+        if (v !== undefined) r[key] = Math.round(clamp(num(v, r[key]), lo, hi));
+      };
+      setNum("speed", 1, 10);
+      setNum("brightness", 10, 100);
+      setNum("width", 2, 30);
+      setNum("glow", 0, 60);
+      setNum("hue", 0, 360);
+      setNum("bpm", 40, 200);
+      if (action.on !== undefined || action.mode !== undefined) r.anchorMs = now;
       bump = true;
       break;
     }

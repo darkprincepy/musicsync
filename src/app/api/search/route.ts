@@ -13,11 +13,14 @@ export async function GET(req: NextRequest) {
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim().slice(0, 200);
   const source = req.nextUrl.searchParams.get("source") === "spotify" ? "spotify" : "youtube";
   if (q.length < 2) return json({ items: [] });
-  const key = `${source}:${q.toLowerCase()}`;
+  // top=1: only the best match (used when a suggestion is tapped), so one tap costs one search.
+  const top = req.nextUrl.searchParams.get("top") === "1";
+  const key = `${source}:${top ? "top:" : ""}${q.toLowerCase()}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return json({ items: hit.items });
   try {
-    const items = source === "spotify" ? await searchSpotify(q) : await searchYouTube(q);
+    let items = source === "spotify" ? await searchSpotify(q) : await searchYouTube(q, top ? 5 : 15);
+    if (top) items = items.slice(0, 1);
     if (cache.size > 300) cache.clear();
     cache.set(key, { at: Date.now(), items });
     return json({ items });

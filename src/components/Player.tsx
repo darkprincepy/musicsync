@@ -45,6 +45,10 @@ interface Props {
   volume: number;
   /** Per-device timing nudge: positive plays this device that many ms ahead. */
   nudgeMs: number;
+  /** True once the video is really playing on this device (used to hide YouTube's own overlay). */
+  onPlayingChange?: (playing: boolean) => void;
+  /** True when the browser refuses to start sound until the user taps the page. */
+  onBlocked?: (blocked: boolean) => void;
 }
 
 const DRIFT_MS = 220; // re-seek when this far from the shared position
@@ -55,7 +59,7 @@ const MAX_COMP_MS = 1500;
  * Plays the room's current track in a YouTube embed and keeps it locked to the
  * shared playback anchor: it waits for scheduled starts and corrects drift.
  */
-export function Player({ track, playback, serverNow, onEnded, onError, volume, nudgeMs }: Props) {
+export function Player({ track, playback, serverNow, onEnded, onError, volume, nudgeMs, onPlayingChange, onBlocked }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<any>(null);
   const readyRef = useRef(false);
@@ -67,8 +71,16 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
   /** Learned seek/start latency: how late this device's player lands after a seek. */
   const compRef = useRef(250);
 
-  const latest = useRef({ track, playback, serverNow, onEnded, onError, volume, nudgeMs });
-  latest.current = { track, playback, serverNow, onEnded, onError, volume, nudgeMs };
+  const attemptsRef = useRef(0);
+  const blockedRef = useRef(false);
+  const setBlocked = (b: boolean) => {
+    if (blockedRef.current === b) return;
+    blockedRef.current = b;
+    latest.current.onBlocked?.(b);
+  };
+
+  const latest = useRef({ track, playback, serverNow, onEnded, onError, volume, nudgeMs, onPlayingChange, onBlocked });
+  latest.current = { track, playback, serverNow, onEnded, onError, volume, nudgeMs, onPlayingChange, onBlocked };
 
   const apply = useCallback(() => {
     const p = playerRef.current;
@@ -128,6 +140,8 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
     if (state !== PLAYING && state !== BUFFERING) {
       // Give a freshly issued load/seek time to start before issuing another.
       if (Date.now() - lastFixRef.current < 1500) return;
+      // Asked to play several times and still nothing: the browser wants a tap first.
+      if (++attemptsRef.current >= 2) setBlocked(true);
       lastFixRef.current = Date.now();
       fixPendingRef.current = true;
       p.seekTo(Math.max(0, wantMs + comp) / 1000, true);
@@ -135,6 +149,8 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
       return;
     }
     if (state !== PLAYING) return;
+    attemptsRef.current = 0;
+    setBlocked(false);
 
     const signed = p.getCurrentTime() * 1000 - wantMs; // negative = this device is behind
     const since = Date.now() - lastFixRef.current;
@@ -181,6 +197,11 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
             playerRef.current?.setVolume?.(Math.round(latest.current.volume));
           },
           onStateChange: (e: { data: number }) => {
+            latest.current.onPlayingChange?.(e.data === PLAYING);
+            if (e.data === PLAYING) {
+              attemptsRef.current = 0;
+              setBlocked(false);
+            }
             if (e.data === ENDED && latest.current.track) latest.current.onEnded(latest.current.track.qid);
           },
           onError: () => {
@@ -190,9 +211,16 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
       });
     });
     const iv = setInterval(apply, 500);
+    // A tap anywhere is the "user gesture" browsers require before sound: retry playback right then.
+    const onGesture = () => {
+      lastFixRef.current = 0;
+      apply();
+    };
+    window.addEventListener("pointerdown", onGesture, { passive: true });
     return () => {
       cancelled = true;
       clearInterval(iv);
+      window.removeEventListener("pointerdown", onGesture);
       clearTimeout(timerRef.current);
       readyRef.current = false;
       playerRef.current?.destroy?.();

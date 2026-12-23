@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatePresence, motion } from "framer-motion";
 import type { Send } from "@/lib/useRoom";
 import type { RoomState } from "@/lib/types";
 import { countryFlag, Icon } from "./Icons";
@@ -21,11 +22,20 @@ export function PeoplePanel({ state, clientId, send }: Props) {
 
   return (
     <ul className="list users">
+      <AnimatePresence initial={false}>
       {people.map(([id, m]) => {
         const admin = state.admins.includes(id);
         const flag = countryFlag(m.country);
         return (
-          <li key={id} className={`user ${id === clientId ? "me" : ""}`}>
+          <motion.li
+            key={id}
+            layout="position"
+            initial={{ opacity: 0, scale: 0.92 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.92 }}
+            transition={{ type: "spring", stiffness: 500, damping: 34 }}
+            className={`user ${id === clientId ? "me" : ""}`}
+          >
             <div className="avatar" title={m.country ?? ""}>
               {flag ? <span className="flag">{flag}</span> : m.name.slice(0, 1).toUpperCase()}
               {admin && (
@@ -48,9 +58,10 @@ export function PeoplePanel({ state, clientId, send }: Props) {
                 <Icon name="crown" size={18} />
               </button>
             )}
-          </li>
+          </motion.li>
         );
       })}
+      </AnimatePresence>
     </ul>
   );
 }

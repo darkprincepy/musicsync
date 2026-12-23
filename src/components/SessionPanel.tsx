@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { useEffect, useState } from "react";
 import type { ClockStats, Send } from "@/lib/useRoom";
 import { useMetronome } from "@/lib/useMetronome";
 import type { Perm, RoomState } from "@/lib/types";
@@ -21,6 +22,8 @@ interface Props {
   state: RoomState;
   roomId: string;
   clientId: string;
+  name: string;
+  onRename: (name: string) => void;
   clock: ClockStats | null;
   serverNow: () => number;
   send: Send;
@@ -52,6 +55,8 @@ function Section({ icon, title, right, children }: { icon: string; title: string
 export function SessionPanel(p: Props) {
   const { state, roomId, clientId, clock, serverNow, send, isAdmin, canControl } = p;
   const [qr, setQr] = useState(false);
+  const [draft, setDraft] = useState(p.name);
+  useEffect(() => setDraft(p.name), [p.name]);
   const [metro, setMetro] = useState(false);
   const [bpm, setBpm] = useState(100);
   useMetronome(metro, bpm, serverNow);
@@ -71,6 +76,36 @@ export function SessionPanel(p: Props) {
           QR
         </button>
       </div>
+
+      <form
+        className="name-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (draft.trim()) p.onRename(draft);
+        }}
+      >
+        <label htmlFor="my-name">Your name</label>
+        <input
+          id="my-name"
+          className="input"
+          value={draft}
+          maxLength={24}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => draft.trim() && draft.trim() !== p.name && p.onRename(draft)}
+        />
+        <AnimatePresence>
+          {draft.trim() !== p.name && draft.trim() && (
+            <motion.button
+              className="btn small"
+              initial={{ opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.8 }}
+            >
+              Save
+            </motion.button>
+          )}
+        </AnimatePresence>
+      </form>
 
       <div className="mono stats" title="Clock sync quality between this device and the server">
         <span>Offset: {n(clock?.offset)}ms</span>
@@ -177,7 +212,7 @@ export function SessionPanel(p: Props) {
         <PeoplePanel state={state} clientId={clientId} send={send} />
       </Section>
 
-      {qr && <QrModal url={link} roomId={roomId} onClose={() => setQr(false)} />}
+      <AnimatePresence>{qr && <QrModal key="qr" url={link} roomId={roomId} onClose={() => setQr(false)} />}</AnimatePresence>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { qrMatrix } from "@/lib/qr";
 import { Icon } from "./Icons";
@@ -36,8 +37,24 @@ export function QrModal({ url, roomId, onClose }: { url: string; roomId: string;
   }
 
   return (
-    <div className="modal-back" onClick={onClose} role="presentation">
-      <div className="modal glass" role="dialog" aria-label={`Join room ${roomId}`} onClick={(e) => e.stopPropagation()}>
+    <motion.div
+      className="modal-back"
+      onClick={onClose}
+      role="presentation"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+    >
+      <motion.div
+        className="modal glass"
+        role="dialog"
+        aria-label={`Join room ${roomId}`}
+        onClick={(e) => e.stopPropagation()}
+        initial={{ opacity: 0, scale: 0.85, y: 24 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.9, y: 12 }}
+        transition={{ type: "spring", stiffness: 420, damping: 30 }}
+      >
         <button className="icon-btn modal-x" onClick={onClose} aria-label="Close">
           <Icon name="x" size={18} />
         </button>
@@ -55,7 +72,7 @@ export function QrModal({ url, roomId, onClose }: { url: string; roomId: string;
           <Icon name={copied ? "check" : "copy"} size={16} />
           &nbsp;{copied ? "Link copied" : "Copy invite link"}
         </button>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

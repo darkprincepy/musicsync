@@ -1,9 +1,11 @@
 "use client";
 
+import { AnimatePresence, motion, MotionConfig } from "framer-motion";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gainAt, sourceAt } from "@/lib/spatial";
 import { useRoom } from "@/lib/useRoom";
+import { useTheme } from "@/lib/useTheme";
 import { ChatPanel } from "./ChatPanel";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
@@ -11,6 +13,8 @@ import { Logo } from "./Logo";
 import { NowPlaying } from "./NowPlaying";
 import { Player } from "./Player";
 import { QueuePanel } from "./QueuePanel";
+import { RgbEdge } from "./RgbEdge";
+import { RgbButton, RgbPanel } from "./RgbControls";
 import { SearchPanel } from "./SearchPanel";
 import { SessionPanel } from "./SessionPanel";
 import { SpatialPanel } from "./SpatialPanel";
@@ -35,12 +39,64 @@ function save(key: string, value: string) {
   }
 }
 
-export function Room({ roomId, clientId, name }: { roomId: string; clientId: string; name: string }) {
+function ThemeToggle() {
+  const { theme, toggle } = useTheme();
+  return (
+    <motion.button
+      type="button"
+      className="icon-btn round"
+      onClick={toggle}
+      aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      title={theme === "dark" ? "Light mode" : "Dark mode"}
+      whileTap={{ scale: 0.85, rotate: 20 }}
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={theme}
+          className="theme-ico"
+          initial={{ opacity: 0, rotate: -90, scale: 0.5 }}
+          animate={{ opacity: 1, rotate: 0, scale: 1 }}
+          exit={{ opacity: 0, rotate: 90, scale: 0.5 }}
+          transition={{ duration: 0.18 }}
+        >
+          <Icon name={theme === "dark" ? "sun" : "moon"} size={19} />
+        </motion.span>
+      </AnimatePresence>
+    </motion.button>
+  );
+}
+
+const panelMotion = {
+  initial: { opacity: 0, y: 12 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: -8, transition: { duration: 0.1 } },
+  transition: { type: "spring" as const, stiffness: 500, damping: 38 },
+};
+
+export function Room({
+  roomId,
+  clientId,
+  name,
+  onRename,
+}: {
+  roomId: string;
+  clientId: string;
+  name: string;
+  onRename: (name: string) => void;
+}) {
   const { state, error, clock, clockReady, serverNow, send } = useRoom(roomId, clientId, name);
   const [tab, setTab] = useState<Tab>("music");
   const [musicTab, setMusicTab] = useState<MusicTab>("search");
   const [funTab, setFunTab] = useState<FunTab>("chat");
   const [copied, setCopied] = useState(false);
+  const [rgbOpen, setRgbOpen] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [rgbHere, setRgbHere] = useState(() => load("musicsync-rgb-here", true, (r) => r !== "0"));
+  const changeRgbHere = useCallback((v: boolean) => {
+    setRgbHere(v);
+    save("musicsync-rgb-here", v ? "1" : "0");
+  }, []);
 
   // Per-device settings, remembered between visits.
   const [localVol, setLocalVol] = useState(() => load("musicsync-vol", 80, (r) => Math.min(100, Math.max(0, Number(r) || 0))));
@@ -204,108 +260,204 @@ export function Room({ roomId, clientId, name }: { roomId: string; clientId: str
   const people = Object.keys(state.members).length;
 
   return (
-    <div className="shell">
-      <header className="bar glass">
-        <Link href="/" className="brand">
-          {isAdmin ? (
-            <span className="crown-lit" title="You are an admin">
-              <Icon name="crown" size={18} />
+    <MotionConfig reducedMotion="user">
+      <div className="shell">
+        <motion.header
+          className="bar glass"
+          initial={{ opacity: 0, y: -16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+        >
+          <Link href="/" className="brand">
+            {isAdmin ? (
+              <span className="crown-lit" title="You are an admin">
+                <Icon name="crown" size={18} />
+              </span>
+            ) : (
+              <Logo />
+            )}
+            <span>MusicSync</span>
+          </Link>
+
+          <div className="bar-actions">
+            <RgbButton on={state.rgb.on} disabled={!canControl} onClick={() => void send({ type: "rgb", on: !state.rgb.on })} />
+            <motion.button
+              type="button"
+              className="icon-btn round"
+              onClick={() => setRgbOpen((o) => !o)}
+              aria-label="RGB settings"
+              aria-expanded={rgbOpen}
+              title="RGB settings"
+              whileTap={{ scale: 0.85 }}
+            >
+              <Icon name="sliders" size={19} />
+            </motion.button>
+            <ThemeToggle />
+          </div>
+
+          <div className="bar-meta">
+            <button className="code" onClick={copyLink} title="Copy invite link">
+              # {roomId} · {copied ? "link copied" : "copy link"}
+            </button>
+            <span className="muted small-text people-count">
+              <Icon name="users" size={14} /> {people} {people === 1 ? "user" : "users"}
+              {clockReady ? "" : " · syncing…"}
             </span>
-          ) : (
-            <Logo />
-          )}
-          <span>MusicSync</span>
-        </Link>
-        <button className="code" onClick={copyLink} title="Copy invite link">
-          # {roomId} · {copied ? "link copied" : "copy link"}
-        </button>
-        <span className="muted small-text people-count">
-          <Icon name="users" size={14} /> {people} {people === 1 ? "user" : "users"}
-          {clockReady ? "" : " · syncing…"}
-        </span>
-      </header>
-
-      <main className="grid">
-        <section className="stage surface">
-          <div className="video">
-            <Player
-              track={track}
-              playback={state.playback}
-              serverNow={serverNow}
-              onEnded={onEnded}
-              onError={onPlayerError}
-              volume={playerVolume}
-              nudgeMs={nudge}
-            />
-            {!track && <div className="video-empty">Add a song to start</div>}
           </div>
-          <NowPlaying
-            state={state}
-            serverNow={serverNow}
-            send={send}
-            canControl={canControl}
-            volume={baseVolume}
-            setVolume={setBaseVolume}
-            volumeLocked={volSync && !canControl}
-          />
-        </section>
+        </motion.header>
 
-        <aside className="side surface">
-          <div className="only-desktop side-nav">
-            <GlassNav items={mainItems} value={tab} onChange={setTab} label="Sections" />
-          </div>
-
-          {tab === "session" && (
-            <SessionPanel
+        <main className="grid">
+          <motion.section
+            className="stage surface"
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ type: "spring", stiffness: 300, damping: 30, delay: 0.05 }}
+          >
+            <div className="video">
+              <Player
+                track={track}
+                playback={state.playback}
+                serverNow={serverNow}
+                onEnded={onEnded}
+                onError={onPlayerError}
+                volume={playerVolume}
+                nudgeMs={nudge}
+                onPlayingChange={setVideoPlaying}
+                onBlocked={setBlocked}
+              />
+              {/* Our own cover hides YouTube's overlay (share, watch later, "Watch on YouTube") until the video really plays. */}
+              <AnimatePresence>
+                {track && !videoPlaying && (
+                  <motion.div
+                    key={track.qid}
+                    className="video-cover"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.25 }}
+                  >
+                    <img src={track.thumb || `https://i.ytimg.com/vi/${track.ytId}/hqdefault.jpg`} alt="" />
+                    <div className="cover-shade" />
+                    <div className="cover-center">
+                      {blocked ? (
+                        <motion.div className="tap-banner" initial={{ scale: 0.8 }} animate={{ scale: 1 }}>
+                          Tap to start sound
+                        </motion.div>
+                      ) : state.playback.playing ? (
+                        <span className="spin light big" />
+                      ) : (
+                        <Icon name="pause" size={34} />
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              {!track && <div className="video-empty">Add a song to start</div>}
+            </div>
+            <NowPlaying
               state={state}
-              roomId={roomId}
-              clientId={clientId}
-              clock={clock}
               serverNow={serverNow}
               send={send}
-              isAdmin={isAdmin}
               canControl={canControl}
-              volSync={volSync}
-              setVolSync={changeVolSync}
-              baseVolume={baseVolume}
-              setBaseVolume={setBaseVolume}
-              nudge={nudge}
-              setNudge={setNudge}
+              volume={baseVolume}
+              setVolume={setBaseVolume}
+              volumeLocked={volSync && !canControl}
+            />
+          </motion.section>
+
+          <motion.aside
+            className="side surface"
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ type: "spring", stiffness: 300, damping: 30, delay: 0.1 }}
+          >
+            <div className="only-desktop side-nav">
+              <GlassNav items={mainItems} value={tab} onChange={setTab} label="Sections" />
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div key={tab} className="tab-body" {...panelMotion}>
+                {tab === "session" && (
+                  <SessionPanel
+                    state={state}
+                    roomId={roomId}
+                    clientId={clientId}
+                    name={name}
+                    onRename={onRename}
+                    clock={clock}
+                    serverNow={serverNow}
+                    send={send}
+                    isAdmin={isAdmin}
+                    canControl={canControl}
+                    volSync={volSync}
+                    setVolSync={changeVolSync}
+                    baseVolume={baseVolume}
+                    setBaseVolume={setBaseVolume}
+                    nudge={nudge}
+                    setNudge={setNudge}
+                  />
+                )}
+
+                {tab === "music" && (
+                  <>
+                    <div className="sub-nav">
+                      <GlassNav variant="seg" items={musicItems} value={musicTab} onChange={setMusicTab} label="Music" />
+                    </div>
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div key={musicTab} className="tab-body" {...panelMotion}>
+                        {musicTab === "search" ? (
+                          <SearchPanel send={send} />
+                        ) : (
+                          <QueuePanel state={state} send={send} canControl={canControl} />
+                        )}
+                      </motion.div>
+                    </AnimatePresence>
+                  </>
+                )}
+
+                {tab === "fun" && (
+                  <>
+                    <div className="sub-nav">
+                      <GlassNav variant="seg" items={funItems} value={funTab} onChange={setFunTab} label="Fun" />
+                    </div>
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div key={funTab} className="tab-body" {...panelMotion}>
+                        {funTab === "chat" ? (
+                          <ChatPanel state={state} send={send} clientId={clientId} />
+                        ) : (
+                          <SpatialPanel state={state} clientId={clientId} serverNow={serverNow} send={send} canControl={canControl} />
+                        )}
+                      </motion.div>
+                    </AnimatePresence>
+                  </>
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </motion.aside>
+        </main>
+
+        {/* Phones: the same navigation floats at the bottom, like a system tab bar. */}
+        <div className="only-mobile float-nav">
+          <GlassNav items={mainItems} value={tab} onChange={setTab} label="Sections" />
+        </div>
+
+        <AnimatePresence>
+          {state.rgb.on && rgbHere && <RgbEdge key="rgb" rgb={state.rgb} serverNow={serverNow} />}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {rgbOpen && (
+            <RgbPanel
+              rgb={state.rgb}
+              send={send}
+              canControl={canControl}
+              showHere={rgbHere}
+              setShowHere={changeRgbHere}
+              onClose={() => setRgbOpen(false)}
             />
           )}
-
-          {tab === "music" && (
-            <>
-              <div className="sub-nav">
-                <GlassNav variant="seg" items={musicItems} value={musicTab} onChange={setMusicTab} label="Music" />
-              </div>
-              {musicTab === "search" ? (
-                <SearchPanel send={send} />
-              ) : (
-                <QueuePanel state={state} send={send} canControl={canControl} />
-              )}
-            </>
-          )}
-
-          {tab === "fun" && (
-            <>
-              <div className="sub-nav">
-                <GlassNav variant="seg" items={funItems} value={funTab} onChange={setFunTab} label="Fun" />
-              </div>
-              {funTab === "chat" ? (
-                <ChatPanel state={state} send={send} clientId={clientId} />
-              ) : (
-                <SpatialPanel state={state} clientId={clientId} serverNow={serverNow} send={send} canControl={canControl} />
-              )}
-            </>
-          )}
-        </aside>
-      </main>
-
-      {/* Phones: the same navigation floats at the bottom, like a system tab bar. */}
-      <div className="only-mobile float-nav">
-        <GlassNav items={mainItems} value={tab} onChange={setTab} label="Sections" />
+        </AnimatePresence>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { motion } from "framer-motion";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 export interface NavItem<T extends string> {
@@ -156,7 +157,6 @@ export function GlassNav<T extends string>({
   const lensStyle: React.CSSProperties = {
     width: geom.w,
     height: geom.h,
-    transform: `translateX(${lensX}px) scale(${pressed ? 1.14 : 1})`,
     ...(useSvg ? { backdropFilter: `url(#${lensId}) saturate(1.25)`, WebkitBackdropFilter: `url(#${lensId}) saturate(1.25)` } : null),
   };
 
@@ -198,7 +198,21 @@ export function GlassNav<T extends string>({
         );
       })}
 
-      {geom.w > 0 && <div className="gnav-lens" style={lensStyle} aria-hidden />}
+      {geom.w > 0 && (
+        <motion.div
+          className="gnav-lens"
+          style={lensStyle}
+          aria-hidden
+          initial={false}
+          animate={{ x: lensX, scaleX: pressed ? 1.16 : 1, scaleY: pressed ? 1.12 : 1 }}
+          // Springs give the liquid feel: it overshoots a little and settles. While dragging it follows the finger tightly.
+          transition={
+            dragX !== null
+              ? { type: "spring", stiffness: 900, damping: 55, mass: 0.5 }
+              : { type: "spring", stiffness: 380, damping: 26, mass: 0.8 }
+          }
+        />
+      )}
 
       {useSvg && (
         <svg key={lensId} className="gnav-defs" width="0" height="0" aria-hidden focusable="false">

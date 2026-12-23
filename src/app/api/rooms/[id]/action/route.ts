@@ -78,6 +78,22 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       case "pos":
         action = { type: "pos", x: Number(body.x), y: Number(body.y) };
         break;
+      case "rgb": {
+        const n = (v: unknown) => (v === undefined ? undefined : Number(v));
+        const modes = ["rainbow", "chase", "pulse", "solid"];
+        action = {
+          type: "rgb",
+          on: typeof body.on === "boolean" ? body.on : undefined,
+          mode: modes.includes(body.mode) ? body.mode : undefined,
+          speed: n(body.speed),
+          brightness: n(body.brightness),
+          width: n(body.width),
+          glow: n(body.glow),
+          hue: n(body.hue),
+          bpm: n(body.bpm),
+        };
+        break;
+      }
       case "spatial":
         action = {
           type: "spatial",

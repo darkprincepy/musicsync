@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Perm, Repeat, RoomState, SearchItem, SpatialMode } from "./types";
+import { applyAction } from "./reducer";
+import type { Action, Perm, Repeat, RgbMode, RoomState, SearchItem, SpatialMode } from "./types";
 
 export type ClientAction =
   | { type: "play" }
@@ -20,6 +21,18 @@ export type ClientAction =
   | { type: "shuffle"; on: boolean }
   | { type: "admin"; target: string; on: boolean }
   | { type: "pos"; x: number; y: number }
+  | { type: "ping" }
+  | {
+      type: "rgb";
+      on?: boolean;
+      mode?: RgbMode;
+      speed?: number;
+      brightness?: number;
+      width?: number;
+      glow?: number;
+      hue?: number;
+      bpm?: number;
+    }
   | { type: "spatial"; on?: boolean; mode?: SpatialMode; periodMs?: number; sx?: number; sy?: number };
 
 export interface SendResult {
@@ -39,6 +52,14 @@ export interface ClockStats {
   max: number;
 }
 
+/**
+ * Settings-type actions are applied on this device the instant they are pressed, using the same
+ * reducer as the server, so switches and sliders never wait for the network. The server's answer
+ * replaces the guess a moment later. Playback actions are not guessed: their start time has to
+ * come from the server so every device lines up.
+ */
+const OPTIMISTIC = new Set(["perm", "gvol", "repeat", "shuffle", "admin", "pos", "spatial", "rgb"]);
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const JSON_HEADERS = { "Content-Type": "application/json" };
 const MAX_SAMPLES = 16;
@@ -47,8 +68,15 @@ export function useRoom(roomId: string, clientId: string, name: string) {
   const [state, setState] = useState<RoomState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [clock, setClock] = useState<ClockStats | null>(null);
+  const [guess, setGuess] = useState<RoomState | null>(null);
   const offsetRef = useRef(0);
   const versionRef = useRef(-1);
+  const serverState = useRef<RoomState | null>(null);
+  const guessRef = useRef<RoomState | null>(null);
+  const pendingRef = useRef(0);
+  // The name can change (rename) without restarting the connection.
+  const nameRef = useRef(name);
+  nameRef.current = name;
 
   /** Server time in ms, corrected by the measured clock offset. */
   const serverNow = useCallback(() => performance.timeOrigin + performance.now() + offsetRef.current, []);
@@ -57,6 +85,7 @@ export function useRoom(roomId: string, clientId: string, name: string) {
     // Ignore responses that arrive out of order, or that we already have.
     if (s.v <= versionRef.current) return;
     versionRef.current = s.v;
+    serverState.current = s;
     setState(s);
   }, []);
 
@@ -119,7 +148,7 @@ export function useRoom(roomId: string, clientId: string, name: string) {
       const res = await fetch(`/api/rooms/${roomId}/action`, {
         method: "POST",
         headers: JSON_HEADERS,
-        body: JSON.stringify({ clientId, name, type }),
+        body: JSON.stringify({ clientId, name: nameRef.current, type }),
         signal: ctrl.signal,
       });
       const data = await res.json();
@@ -182,15 +211,23 @@ export function useRoom(roomId: string, clientId: string, name: string) {
       stop = true;
       ctrl.abort();
     };
-  }, [roomId, clientId, name, accept]);
+  }, [roomId, clientId, accept]);
 
   const send = useCallback(
     async (action: ClientAction): Promise<SendResult> => {
+      const base = guessRef.current ?? serverState.current;
+      const guessIt = OPTIMISTIC.has(action.type) && base;
+      if (guessIt) {
+        const r = applyAction(base, clientId, nameRef.current, action as Action, serverNow(), () => "local");
+        guessRef.current = r.state;
+        setGuess(r.state);
+        pendingRef.current += 1;
+      }
       try {
         const res = await fetch(`/api/rooms/${roomId}/action`, {
           method: "POST",
           headers: JSON_HEADERS,
-          body: JSON.stringify({ clientId, name, ...action }),
+          body: JSON.stringify({ clientId, name: nameRef.current, ...action }),
         });
         const data = await res.json();
         if (!res.ok) return { ok: false, error: data.error ?? "Request failed" };
@@ -198,12 +235,18 @@ export function useRoom(roomId: string, clientId: string, name: string) {
         return { ok: true };
       } catch {
         return { ok: false, error: "Network error" };
+      } finally {
+        if (guessIt && --pendingRef.current <= 0) {
+          pendingRef.current = 0;
+          guessRef.current = null;
+          setGuess(null);
+        }
       }
     },
-    [roomId, clientId, name, accept],
+    [roomId, clientId, accept, serverNow],
   );
 
-  return { state, error, clock, clockReady: clock !== null, serverNow, send };
+  return { state: guess ?? state, error, clock, clockReady: clock !== null, serverNow, send };
 }
 
 export type Send = (action: ClientAction) => Promise<SendResult>;

@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import type { Send } from "@/lib/useRoom";
 import type { RoomState } from "@/lib/types";
@@ -53,7 +54,18 @@ export function NowPlaying({ state, serverNow, send, canControl, volume, setVolu
   return (
     <div className="nowplaying">
       <div className="meta">
-        <div className="title">{track ? track.title : "Nothing playing"}</div>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={track?.qid ?? "none"}
+            className="title"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16 }}
+          >
+            {track ? track.title : "Nothing playing"}
+          </motion.div>
+        </AnimatePresence>
         <div className="artist">
           {track ? `${track.artist} · added by ${track.addedBy}` : "Search a song and add it to the queue"}
         </div>
@@ -94,15 +106,29 @@ export function NowPlaying({ state, serverNow, send, canControl, volume, setVolu
         >
           <Icon name="prev" size={22} />
         </button>
-        <button
+        <motion.button
           className="play-btn"
           onClick={() => void send({ type: pb.playing ? "pause" : "play" })}
           aria-label={pb.playing ? "Pause" : "Play"}
           disabled={!canControl}
           title={lock}
+          whileTap={{ scale: 0.88 }}
+          whileHover={{ scale: 1.05 }}
+          transition={{ type: "spring", stiffness: 500, damping: 24 }}
         >
-          <Icon name={pb.playing ? "pause" : "play"} size={24} />
-        </button>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span
+              key={pb.playing ? "pause" : "play"}
+              className="play-ico"
+              initial={{ opacity: 0, scale: 0.4, rotate: -40 }}
+              animate={{ opacity: 1, scale: 1, rotate: 0 }}
+              exit={{ opacity: 0, scale: 0.4, rotate: 40 }}
+              transition={{ duration: 0.12 }}
+            >
+              <Icon name={pb.playing ? "pause" : "play"} size={24} />
+            </motion.span>
+          </AnimatePresence>
+        </motion.button>
         <button
           className="icon-btn"
           onClick={() => void send({ type: "next" })}

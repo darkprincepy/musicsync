@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatePresence, motion } from "framer-motion";
 import type { Send } from "@/lib/useRoom";
 import type { RoomState } from "@/lib/types";
 import { fmt } from "./NowPlaying";
@@ -15,8 +16,17 @@ export function QueuePanel({ state, send, canControl }: { state: RoomState; send
   return (
     <div className="panel">
       <ul className="list">
+        <AnimatePresence initial={false}>
         {state.queue.map((t, i) => (
-          <li key={t.qid} className={`row ${i === state.index ? "current" : ""}`}>
+          <motion.li
+            key={t.qid}
+            layout="position"
+            initial={{ opacity: 0, x: -16 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 24, transition: { duration: 0.15 } }}
+            transition={{ type: "spring", stiffness: 500, damping: 36 }}
+            className={`row ${i === state.index ? "current" : ""}`}
+          >
             <button className="row-main" disabled={!canControl} onClick={() => void send({ type: "select", index: i })}>
               {t.thumb ? <img src={t.thumb} alt="" className="thumb" /> : <div className="thumb" />}
               <div className="grow">
@@ -26,16 +36,18 @@ export function QueuePanel({ state, send, canControl }: { state: RoomState; send
                 </div>
               </div>
             </button>
-            <button
+            <motion.button
               className="icon-btn"
+              whileTap={{ scale: 0.8 }}
               disabled={!canControl}
               onClick={() => void send({ type: "remove", qid: t.qid })}
               aria-label={`Remove ${t.title}`}
             >
               ✕
-            </button>
-          </li>
+            </motion.button>
+          </motion.li>
         ))}
+        </AnimatePresence>
       </ul>
     </div>
   );

@@ -1,79 +1,39 @@
 "use client";
 
+import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import type { Send } from "@/lib/useRoom";
 import type { SearchItem, Source } from "@/lib/types";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
-import { fmt } from "./NowPlaying";
 
 const SOURCES = [
   { id: "youtube" as Source, label: "YouTube" },
   { id: "spotify" as Source, label: "Spotify" },
 ];
 
-const SUGGEST_DELAY = 90; // ms after the last keystroke
-const RESULTS_DELAY = 380; // ms after the last keystroke
+const SUGGEST_DELAY = 70; // ms after the last keystroke
 const LINK = /(youtu\.be\/|youtube\.com\/|open\.spotify\.com\/)/;
 
-// Module-level caches: going back to a query you already typed is instant.
+// Suggestions are cached for the whole visit: going back to a prefix you typed is instant.
 const suggestCache = new Map<string, string[]>();
-const resultCache = new Map<string, SearchItem[]>();
 
+/**
+ * Type a word and suggestions appear straight away (free YouTube autocomplete, no API quota).
+ * Tapping one adds the best matching song to the queue; only that one tap uses a search.
+ */
 export function SearchPanel({ send }: { send: Send }) {
   const [source, setSource] = useState<Source>("youtube");
   const [q, setQ] = useState("");
-  const [focused, setFocused] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [items, setItems] = useState<SearchItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [adding, setAdding] = useState<string | null>(null);
-  const [added, setAdded] = useState<Record<string, boolean>>({});
-
-  const searchCtrl = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [done, setDone] = useState<Record<string, string>>({});
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const suggestCtrl = useRef<AbortController | null>(null);
-  const lastRun = useRef("");
+  const msgTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  async function runSearch(query: string, src: Source, force = false) {
-    const text = query.trim();
-    if (text.length < 2) return;
-    const key = `${src}:${text.toLowerCase()}`;
-    if (!force && lastRun.current === key) return;
-    lastRun.current = key;
-    searchCtrl.current?.abort();
+  useEffect(() => () => clearTimeout(msgTimer.current), []);
 
-    const cached = resultCache.get(key);
-    if (cached) {
-      setItems(cached);
-      setError(cached.length === 0 ? "No results" : "");
-      setLoading(false);
-      return;
-    }
-
-    const ctrl = new AbortController();
-    searchCtrl.current = ctrl;
-    setLoading(true);
-    setError("");
-    try {
-      const res = await fetch(`/api/search?source=${src}&q=${encodeURIComponent(text)}`, { signal: ctrl.signal });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Search failed");
-      const list = data.items as SearchItem[];
-      resultCache.set(key, list);
-      setItems(list);
-      if (list.length === 0) setError("No results");
-    } catch (err) {
-      if (ctrl.signal.aborted) return; // a newer keystroke replaced this search
-      lastRun.current = "";
-      setItems([]);
-      setError(err instanceof Error ? err.message : "Search failed");
-    } finally {
-      if (searchCtrl.current === ctrl) setLoading(false);
-    }
-  }
-
-  // Type-ahead suggestions: free (no YouTube quota), so they update on every keystroke.
   useEffect(() => {
     const text = q.trim();
     if (text.length < 1 || LINK.test(text)) {
@@ -102,45 +62,38 @@ export function SearchPanel({ send }: { send: Send }) {
     return () => clearTimeout(t);
   }, [q]);
 
-  // Live results: search a moment after typing stops, no button press needed.
-  useEffect(() => {
-    const text = q.trim();
-    if (text.length < 2) {
-      searchCtrl.current?.abort();
-      lastRun.current = "";
-      setItems([]);
-      setError("");
-      setLoading(false);
-      return;
+  function flash(ok: boolean, text: string) {
+    setMsg({ ok, text });
+    clearTimeout(msgTimer.current);
+    msgTimer.current = setTimeout(() => setMsg(null), 3500);
+  }
+
+  /** Looks up the best match for `text` and puts it in the room's queue. */
+  async function addBest(text: string) {
+    const query = text.trim();
+    if (query.length < 2 || busy) return;
+    setBusy(query);
+    try {
+      const res = await fetch(`/api/search?source=${source}&top=1&q=${encodeURIComponent(query)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Search failed");
+      const item = (data.items as SearchItem[])[0];
+      if (!item) throw new Error("No song found for that");
+      const result = await send({ type: "add", item });
+      if (!result.ok) throw new Error(result.error ?? "Could not add");
+      setDone((d) => ({ ...d, [query]: item.title }));
+      flash(true, `Added: ${item.title}`);
+    } catch (err) {
+      flash(false, err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setBusy(null);
     }
-    const wait = LINK.test(text) ? 0 : RESULTS_DELAY;
-    const t = setTimeout(() => void runSearch(text, source), wait);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, source]);
-
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setFocused(false);
-    void runSearch(q, source, true);
   }
 
-  function pickSuggestion(text: string) {
-    setQ(text);
-    setFocused(false);
-    void runSearch(text, source, true);
-  }
-
-  async function add(item: SearchItem) {
-    const key = `${item.source}:${item.id}`;
-    setAdding(key);
-    const result = await send({ type: "add", item });
-    setAdding(null);
-    if (result.ok) setAdded((a) => ({ ...a, [key]: true }));
-    else setError(result.error ?? "Could not add");
-  }
-
-  const showSuggestions = focused && suggestions.length > 0 && q.trim().length > 0;
+  const text = q.trim();
+  const isLink = LINK.test(text);
+  // First row always lets you add exactly what you typed.
+  const rows = text ? [text, ...suggestions.filter((s) => s.toLowerCase() !== text.toLowerCase()).slice(0, 7)] : [];
 
   return (
     <div className="panel">
@@ -150,14 +103,19 @@ export function SearchPanel({ send }: { send: Send }) {
         value={source}
         onChange={(s) => {
           setSource(s);
-          setItems([]);
-          setError("");
-          lastRun.current = "";
+          setMsg(null);
         }}
         label="Music source"
       />
 
-      <form onSubmit={submit} className="search-row" autoComplete="off">
+      <form
+        className="search-row"
+        autoComplete="off"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void addBest(text);
+        }}
+      >
         <div className="search-box">
           <span className="search-ico">
             <Icon name="search" size={16} />
@@ -166,74 +124,67 @@ export function SearchPanel({ send }: { send: Send }) {
             className="input with-ico"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setTimeout(() => setFocused(false), 120)}
-            placeholder={source === "youtube" ? "Song, artist or YouTube link" : "Song, artist or Spotify link"}
-            enterKeyHint="search"
+            placeholder={source === "youtube" ? "Type a song, artist or paste a link" : "Type a song, artist or Spotify link"}
+            enterKeyHint="go"
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
+            autoFocus
           />
           {q && (
-            <button
-              type="button"
-              className="clear-btn"
-              aria-label="Clear"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setQ("")}
-            >
+            <button type="button" className="clear-btn" aria-label="Clear" onClick={() => setQ("")}>
               <Icon name="x" size={14} />
             </button>
           )}
         </div>
-        <button className="btn" disabled={loading && !items.length}>
-          {loading ? <span className="spin" /> : "Search"}
-        </button>
+        <motion.button className="btn" disabled={!!busy || text.length < 2} whileTap={{ scale: 0.94 }}>
+          {busy === text ? <span className="spin" /> : "Add"}
+        </motion.button>
       </form>
 
-      {showSuggestions && (
-        <ul className="suggest" role="listbox">
-          {suggestions.slice(0, 6).map((s) => (
-            <li key={s}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={false}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => pickSuggestion(s)}
-              >
-                <Icon name="search" size={14} />
-                <span>{s}</span>
+      <AnimatePresence>
+        {msg && (
+          <motion.p
+            key={msg.text}
+            className={`toast ${msg.ok ? "ok" : "bad"}`}
+            initial={{ opacity: 0, y: -6, height: 0 }}
+            animate={{ opacity: 1, y: 0, height: "auto" }}
+            exit={{ opacity: 0, y: -6, height: 0 }}
+          >
+            <Icon name={msg.ok ? "check" : "x"} size={14} />
+            <span>{msg.text}</span>
+          </motion.p>
+        )}
+      </AnimatePresence>
+
+      {source === "spotify" && <p className="hint">Spotify tracks play from the closest YouTube version.</p>}
+      {!text && <p className="empty small">Start typing: suggestions appear with every letter. Tap one to add it to the queue.</p>}
+
+      <ul className="suggest-list">
+        <AnimatePresence initial={false}>
+          {rows.map((s, i) => (
+            <motion.li
+              key={s}
+              layout="position"
+              initial={{ opacity: 0, x: -10 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 10, transition: { duration: 0.12 } }}
+              transition={{ type: "spring", stiffness: 520, damping: 34, delay: Math.min(i, 6) * 0.015 }}
+            >
+              <button type="button" className="sug-row" disabled={!!busy} onClick={() => void addBest(s)}>
+                <span className="sug-ico">
+                  <Icon name={i === 0 ? "plus" : "search"} size={15} />
+                </span>
+                <span className="sug-text">
+                  {i === 0 ? (isLink ? "Add this link" : <>Add “{s}”</>) : s}
+                </span>
+                <span className="sug-end">
+                  {busy === s ? <span className="spin dark" /> : done[s] ? <Icon name="check" size={16} /> : null}
+                </span>
               </button>
-            </li>
+            </motion.li>
           ))}
-        </ul>
-      )}
-
-      {error && <p className="note">{error}</p>}
-      {source === "spotify" && (
-        <p className="hint">Spotify tracks are matched to the closest YouTube version for playback.</p>
-      )}
-      {!q.trim() && !items.length && <p className="empty small">Start typing, songs show up as you type.</p>}
-
-      <ul className={`list ${loading && items.length ? "stale" : ""}`}>
-        {items.map((item) => {
-          const key = `${item.source}:${item.id}`;
-          return (
-            <li key={key} className="row">
-              {item.thumb ? <img src={item.thumb} alt="" className="thumb" loading="lazy" /> : <div className="thumb" />}
-              <div className="grow">
-                <div className="row-title">{item.title}</div>
-                <div className="row-sub">
-                  {item.artist} · {fmt(item.durationMs)}
-                </div>
-              </div>
-              <button className="btn small" disabled={adding === key} onClick={() => void add(item)}>
-                {added[key] ? "Added" : adding === key ? "…" : "Add"}
-              </button>
-            </li>
-          );
-        })}
+        </AnimatePresence>
       </ul>
     </div>
   );

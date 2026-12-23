@@ -1,69 +1,56 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Logo } from "./Logo";
+import { useCallback, useEffect, useState } from "react";
 import { Room } from "./Room";
 
 const ADJ = ["precious", "brave", "calm", "swift", "lucky", "mellow", "sunny", "cosmic", "groovy", "jolly", "silent", "witty", "fuzzy", "neon", "royal", "happy"];
 const ANIMAL = ["elk", "fox", "owl", "panda", "tiger", "otter", "koala", "falcon", "lynx", "heron", "bison", "gecko", "whale", "moose", "raven", "yak"];
 const randomName = () => `${ADJ[Math.floor(Math.random() * ADJ.length)]}-${ANIMAL[Math.floor(Math.random() * ANIMAL.length)]}`;
 
+function stored(key: string, make: () => string): string {
+  try {
+    let v = localStorage.getItem(key);
+    if (!v) {
+      v = make();
+      localStorage.setItem(key, v);
+    }
+    return v;
+  } catch {
+    return make();
+  }
+}
+
 /**
- * Asks for a display name first. The click doubles as the user gesture that
- * browsers require before audio is allowed to play.
+ * Joins straight away: the device id and a friendly name (like "calm-otter") are created once and
+ * remembered, so nobody types a name again. The name can be changed in the Session tab.
  */
 export function RoomGate({ roomId }: { roomId: string }) {
-  const [clientId, setClientId] = useState("");
-  const [name, setName] = useState("");
-  const [entered, setEntered] = useState(false);
+  const [ids, setIds] = useState<{ clientId: string; name: string } | null>(null);
 
   useEffect(() => {
-    let id = "";
-    try {
-      id = localStorage.getItem("musicsync-client") ?? "";
-      if (!id) {
-        id = crypto.randomUUID();
-        localStorage.setItem("musicsync-client", id);
-      }
-      setName(localStorage.getItem("musicsync-name") || randomName());
-    } catch {
-      id = crypto.randomUUID();
-      setName(randomName());
-    }
-    setClientId(id);
+    setIds({
+      clientId: stored("musicsync-client", () => crypto.randomUUID()),
+      name: stored("musicsync-name", randomName),
+    });
   }, []);
 
-  if (entered && clientId) return <Room roomId={roomId} clientId={clientId} name={name.trim() || "guest"} />;
+  const rename = useCallback((next: string) => {
+    const clean = next.trim().slice(0, 24);
+    if (!clean) return;
+    try {
+      localStorage.setItem("musicsync-name", clean);
+    } catch {
+      /* storage unavailable */
+    }
+    setIds((cur) => (cur ? { ...cur, name: clean } : cur));
+  }, []);
 
-  return (
-    <div className="center">
-      <form
-        className="glass card"
-        onSubmit={(e) => {
-          e.preventDefault();
-          try {
-            localStorage.setItem("musicsync-name", name.trim());
-          } catch {
-            /* storage unavailable */
-          }
-          setEntered(true);
-        }}
-      >
-        <Logo size={40} />
-        <h1>Join room {roomId}</h1>
-        <p className="muted">Pick a name, then tap to start listening in sync.</p>
-        <input
-          className="input"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Your name"
-          maxLength={24}
-          autoFocus
-        />
-        <button className="btn wide" disabled={!clientId}>
-          Start listening
-        </button>
-      </form>
-    </div>
-  );
+  if (!ids) {
+    return (
+      <div className="center">
+        <p className="muted">Joining room {roomId}…</p>
+      </div>
+    );
+  }
+  return <Room roomId={roomId} clientId={ids.clientId} name={ids.name} onRename={rename} />;
 }

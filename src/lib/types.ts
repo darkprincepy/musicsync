@@ -35,6 +35,26 @@ export interface Member {
 export type Repeat = "off" | "all" | "one";
 export type Perm = "everyone" | "admins";
 export type SpatialMode = "rotate" | "static";
+export type RgbMode = "rainbow" | "chase" | "pulse" | "solid";
+
+/** Room-wide RGB edge lighting. Every device draws it from the same clock, so they stay in step. */
+export interface Rgb {
+  on: boolean;
+  mode: RgbMode;
+  /** 1..10: how fast the light moves (rainbow / chase). */
+  speed: number;
+  /** 10..100 */
+  brightness: number;
+  /** thickness of the lit edge in px, 2..30 */
+  width: number;
+  /** soft outer glow in px, 0..60 */
+  glow: number;
+  /** 0..360, colour for chase / pulse / solid */
+  hue: number;
+  /** 40..200, beat rate for pulse mode */
+  bpm: number;
+  anchorMs: number;
+}
 
 /**
  * Spatial audio: a virtual sound source moves around the pad and every device
@@ -89,6 +109,7 @@ export interface RoomState {
   repeat: Repeat;
   shuffle: boolean;
   spatial: Spatial;
+  rgb: Rgb;
 }
 
 /** Actions the reducer understands (already validated by the API route). */
@@ -111,4 +132,15 @@ export type Action =
   | { type: "shuffle"; on: boolean }
   | { type: "admin"; target: string; on: boolean }
   | { type: "pos"; x: number; y: number }
+  | {
+      type: "rgb";
+      on?: boolean;
+      mode?: RgbMode;
+      speed?: number;
+      brightness?: number;
+      width?: number;
+      glow?: number;
+      hue?: number;
+      bpm?: number;
+    }
   | { type: "spatial"; on?: boolean; mode?: SpatialMode; periodMs?: number; sx?: number; sy?: number };

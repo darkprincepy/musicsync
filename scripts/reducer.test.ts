@@ -159,4 +159,17 @@ sp = run(sp, "alice", { type: "pos", x: -4, y: 0.25 }, T0 + 6);
 assert.equal(sp.members.alice.x, 0);
 assert.equal(sp.members.alice.y, 0.25);
 
+// rgb lighting: clamped, permission-gated, shared by the room
+let rg = run(newRoom("999999", T0), "alice", { type: "join" }, T0);
+rg = run(rg, "bob", { type: "join" }, T0);
+rg = run(rg, "alice", { type: "rgb", on: true, mode: "chase", speed: 99, width: 1, hue: 400, bpm: 5 }, T0 + 10);
+assert.equal(rg.rgb.on, true);
+assert.equal(rg.rgb.mode, "chase");
+assert.equal(rg.rgb.speed, 10);
+assert.equal(rg.rgb.width, 2);
+assert.equal(rg.rgb.hue, 360);
+assert.equal(rg.rgb.bpm, 40);
+rg = run(rg, "alice", { type: "perm", value: "admins" }, T0 + 20);
+assert.equal(run(rg, "bob", { type: "rgb", on: false }, T0 + 30).rgb.on, true, "non-admin cannot toggle rgb when perm=admins");
+
 console.log("reducer tests passed");

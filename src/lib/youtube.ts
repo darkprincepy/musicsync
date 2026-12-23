@@ -4,11 +4,21 @@ import type { SearchItem } from "./types";
 const API = "https://www.googleapis.com/youtube/v3";
 const MAX_DURATION_MS = 20 * 60 * 1000;
 
-function apiKey(): string {
-  const k = process.env.YOUTUBE_API_KEY;
-  if (!k) throw new ConfigError("YOUTUBE_API_KEY is not set on the server.");
-  return k;
+/** YOUTUBE_API_KEY may hold several keys separated by commas; each has its own daily quota. */
+function apiKeys(): string[] {
+  const keys = (process.env.YOUTUBE_API_KEY ?? "")
+    .split(/[,\s]+/)
+    .map((k) => k.trim())
+    .filter(Boolean);
+  if (keys.length === 0) throw new ConfigError("YOUTUBE_API_KEY is not set on the server.");
+  return keys;
 }
+
+/** key -> time until which it is skipped (quota used up or key rejected). */
+const blockedUntil = new Map<string, number>();
+const QUOTA_BACKOFF_MS = 30 * 60 * 1000;
+const BAD_KEY_BACKOFF_MS = 6 * 60 * 60 * 1000;
+let cursor = 0;
 
 function decode(s: string): string {
   return s
@@ -32,13 +42,43 @@ export function extractVideoId(input: string): string | null {
   return m ? m[1] : null;
 }
 
-async function getJson(url: string): Promise<any> {
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) {
+/**
+ * Calls the YouTube API with the first key that still has quota. When a key runs out
+ * (or is rejected) it is parked for a while and the next key is tried straight away.
+ */
+async function getJson(path: string, params: Record<string, string>): Promise<any> {
+  const keys = apiKeys();
+  const now = Date.now();
+  let lastError = "";
+  let tried = 0;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[(cursor + i) % keys.length];
+    if ((blockedUntil.get(key) ?? 0) > now) continue;
+    tried++;
+    const qs = new URLSearchParams({ ...params, key });
+    const res = await fetch(`${API}/${path}?${qs.toString()}`, { cache: "no-store" });
+    if (res.ok) {
+      cursor = (cursor + i) % keys.length; // stay on the key that works
+      return res.json();
+    }
     const text = await res.text();
-    throw new Error(`YouTube API ${res.status}: ${text.slice(0, 160)}`);
+    lastError = `YouTube API ${res.status}: ${text.slice(0, 160)}`;
+    if (res.status === 403 && /quota|rateLimit|dailyLimit/i.test(text)) {
+      blockedUntil.set(key, now + QUOTA_BACKOFF_MS);
+      continue;
+    }
+    if (res.status === 400 && /API key|keyInvalid/i.test(text)) {
+      blockedUntil.set(key, now + BAD_KEY_BACKOFF_MS);
+      continue;
+    }
+    if (res.status === 429) {
+      blockedUntil.set(key, now + 60_000);
+      continue;
+    }
+    throw new Error(lastError);
   }
-  return res.json();
+  if (tried === 0) throw new Error("All YouTube API keys are out of quota for now. Try again later or add another key.");
+  throw new Error(lastError || "YouTube search failed");
 }
 
 interface YtVideo {
@@ -49,7 +89,7 @@ interface YtVideo {
 
 async function videosByIds(ids: string[]): Promise<SearchItem[]> {
   if (ids.length === 0) return [];
-  const data = await getJson(`${API}/videos?part=snippet,contentDetails&id=${ids.join(",")}&key=${apiKey()}`);
+  const data = await getJson("videos", { part: "snippet,contentDetails", id: ids.join(",") });
   return (data.items as YtVideo[])
     .map((v) => ({
       id: v.id,
@@ -63,7 +103,7 @@ async function videosByIds(ids: string[]): Promise<SearchItem[]> {
 }
 
 async function searchIds(q: string, max: number): Promise<string[]> {
-  const params = new URLSearchParams({
+  const data = await getJson("search", {
     part: "snippet",
     type: "video",
     videoEmbeddable: "true",
@@ -71,16 +111,14 @@ async function searchIds(q: string, max: number): Promise<string[]> {
     videoCategoryId: "10",
     maxResults: String(max),
     q,
-    key: apiKey(),
   });
-  const data = await getJson(`${API}/search?${params.toString()}`);
   return (data.items as { id: { videoId: string } }[]).map((i) => i.id.videoId);
 }
 
-export async function searchYouTube(query: string): Promise<SearchItem[]> {
+export async function searchYouTube(query: string, max = 15): Promise<SearchItem[]> {
   const direct = extractVideoId(query);
   if (direct) return videosByIds([direct]);
-  return videosByIds(await searchIds(query, 15));
+  return videosByIds(await searchIds(query, max));
 }
 
 /** Finds the YouTube video that best matches a Spotify track (closest length wins). */

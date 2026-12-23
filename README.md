@@ -29,3 +29,10 @@ Listen together: one song, every device, in sync. Search YouTube and Spotify. Ru
 - On iPhone/Safari, audio may need a tap after a track changes.
 
 Run `npm test` to check the sync logic. License: MIT.
+
+## Update notes
+
+- `YOUTUBE_API_KEY` accepts several keys separated by commas (`key1,key2,key3`); on quota errors the next key is used automatically.
+- Run `npm install` once (adds `framer-motion`).
+- Header: RGB button (synced edge lighting + settings), room settings, light/dark toggle.
+- Name is generated once and stored on the device; change it in Session → "Your name".
