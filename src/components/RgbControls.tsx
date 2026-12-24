@@ -8,6 +8,7 @@ import type { Rgb, RgbMode } from "@/lib/types";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
 import { useMetroState } from "@/lib/metroStore";
+import { disableMic, enableMic, useMicState } from "@/lib/audioBeat";
 
 function Switch({ on, disabled, onClick, label }: { on: boolean; disabled?: boolean; onClick: () => void; label: string }) {
   return (
@@ -52,14 +53,26 @@ const MODES = [
   { id: "chase" as RgbMode, label: "Chase" },
   { id: "pulse" as RgbMode, label: "Pulse" },
   { id: "solid" as RgbMode, label: "Solid" },
+  { id: "glow" as RgbMode, label: "Glow" },
+  { id: "bars" as RgbMode, label: "Bars" },
+  { id: "aurora" as RgbMode, label: "Aurora" },
+];
+
+const PALETTES: { name: string; colors: string[] }[] = [
+  { name: "Rainbow", colors: ["#ff2a2a", "#ffb02a", "#2aff6a", "#2af0ff", "#2a5cff", "#b02aff"] },
+  { name: "Neon", colors: ["#ff2ad4", "#2af0ff", "#7a2aff"] },
+  { name: "Fire", colors: ["#ff2a2a", "#ff8a1f", "#ffd42a"] },
+  { name: "Ocean", colors: ["#2a5cff", "#2af0ff", "#2affb0"] },
+  { name: "Mint", colors: ["#2aff9a"] },
+  { name: "White", colors: ["#ffffff"] },
 ];
 
 const PRESETS: { name: string; patch: Partial<Rgb> & { mode: RgbMode }; dot: string }[] = [
-  { name: "Neon", patch: { mode: "rainbow", speed: 5, brightness: 90, width: 8, glow: 26 }, dot: "linear-gradient(135deg,#ff2a2a,#2aff6a,#2a5cff)" },
-  { name: "Club", patch: { mode: "pulse", bpm: 128, hue: 300, brightness: 100, width: 12, glow: 40 }, dot: "hsl(300 100% 58%)" },
-  { name: "Ocean", patch: { mode: "chase", speed: 3, hue: 195, brightness: 90, width: 7, glow: 22 }, dot: "hsl(195 100% 58%)" },
-  { name: "Sunset", patch: { mode: "solid", hue: 18, brightness: 80, width: 9, glow: 30 }, dot: "hsl(18 100% 58%)" },
-  { name: "Mint", patch: { mode: "chase", speed: 6, hue: 150, brightness: 90, width: 6, glow: 18 }, dot: "hsl(150 100% 58%)" },
+  { name: "Neon", patch: { mode: "rainbow", speed: 5, brightness: 90, width: 8, glow: 26, colors: PALETTES[0].colors }, dot: "linear-gradient(135deg,#ff2a2a,#2aff6a,#2a5cff)" },
+  { name: "Club", patch: { mode: "bars", bpm: 128, brightness: 100, width: 10, glow: 30, colors: PALETTES[1].colors, beatDepth: 90 }, dot: "linear-gradient(135deg,#ff2ad4,#2af0ff)" },
+  { name: "Stage", patch: { mode: "glow", bpm: 120, brightness: 100, width: 6, glow: 40, colors: ["#ffffff"], beatDepth: 90, beatDecay: 6 }, dot: "#ffffff" },
+  { name: "Sunset", patch: { mode: "aurora", speed: 3, brightness: 85, width: 9, glow: 30, colors: PALETTES[2].colors }, dot: "linear-gradient(135deg,#ff2a2a,#ffd42a)" },
+  { name: "Mint", patch: { mode: "chase", speed: 6, brightness: 90, width: 6, glow: 18, colors: PALETTES[4].colors }, dot: "#2aff9a" },
 ];
 
 function Slider({
@@ -129,6 +142,15 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
   const taps = useRef<number[]>([]);
   const set = (patch: Partial<Omit<Rgb, "anchorMs">> & { align?: boolean }) => void send({ type: "rgb", ...patch });
   const metro = useMetroState();
+  const mic = useMicState();
+  const colorsRef = useRef(rgb.colors);
+  colorsRef.current = rgb.colors;
+  const pushColor = useThrottled((i: number, v: string) => {
+    const next = colorsRef.current.slice();
+    next[i] = v;
+    colorsRef.current = next;
+    set({ colors: next });
+  }, 100);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -148,7 +170,6 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
     }
   }
 
-  const usesHue = rgb.mode !== "rainbow";
   const lock = !canControl;
 
   return (
@@ -210,9 +231,60 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
           ))}
         </div>
 
-        <GlassNav variant="seg" items={MODES} value={rgb.mode} onChange={(m) => set({ mode: m })} disabled={lock} label="Lighting mode" />
+        <div className="mode-grid" role="radiogroup" aria-label="Lighting mode">
+          {MODES.map((m) => (
+            <motion.button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={rgb.mode === m.id}
+              className={`mode-btn ${rgb.mode === m.id ? "on" : ""}`}
+              disabled={lock}
+              whileTap={{ scale: 0.92 }}
+              onClick={() => set({ mode: m.id })}
+            >
+              {m.label}
+            </motion.button>
+          ))}
+        </div>
 
-        {(rgb.mode === "rainbow" || rgb.mode === "chase") && (
+        <div className="rgb-row">
+          <span>Colours</span>
+          <span className="hint">tap a colour to change it</span>
+        </div>
+        <div className="swatches">
+          {rgb.colors.map((c, i) => (
+            <span key={i} className="swatch" style={{ background: c }}>
+              <input
+                type="color"
+                defaultValue={c}
+                disabled={lock}
+                aria-label={`Colour ${i + 1}`}
+                onInput={(e) => pushColor(i, (e.target as HTMLInputElement).value)}
+              />
+              {rgb.colors.length > 1 && !lock && (
+                <button type="button" className="sw-x" aria-label="Remove colour" onClick={() => set({ colors: rgb.colors.filter((_, k) => k !== i) })}>
+                  ×
+                </button>
+              )}
+            </span>
+          ))}
+          {rgb.colors.length < 6 && (
+            <button type="button" className="swatch-add" disabled={lock} aria-label="Add colour" onClick={() => set({ colors: [...rgb.colors, "#ffffff"] })}>
+              +
+            </button>
+          )}
+        </div>
+        <div className="presets">
+          {PALETTES.map((p) => (
+            <motion.button key={p.name} type="button" className="preset" disabled={lock} whileTap={{ scale: 0.92 }} onClick={() => set({ colors: p.colors })}>
+              <i style={{ background: p.colors.length > 1 ? `linear-gradient(135deg,${p.colors.join(",")})` : p.colors[0] }} />
+              {p.name}
+            </motion.button>
+          ))}
+        </div>
+
+        {(rgb.mode === "rainbow" || rgb.mode === "chase" || rgb.mode === "aurora" || rgb.mode === "bars" || rgb.mode === "glow") && (
           <>
             <Slider label="Speed" value={rgb.speed} min={1} max={10} disabled={lock} onChange={(v) => set({ speed: v })} />
             <div className="rgb-row">
@@ -221,9 +293,6 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
             </div>
           </>
         )}
-
-        {usesHue && <Slider label="Colour" value={rgb.hue} min={0} max={360} unit="°" hue disabled={lock} onChange={(v) => set({ hue: v })} />}
-        <Slider label="Saturation" value={rgb.sat} min={0} max={100} unit="%" disabled={lock} onChange={(v) => set({ sat: v })} />
         <Slider label="Brightness" value={rgb.brightness} min={10} max={100} unit="%" disabled={lock} onChange={(v) => set({ brightness: v })} />
         <Slider label="Edge thickness" value={rgb.width} min={2} max={30} unit="px" disabled={lock} onChange={(v) => set({ width: v })} />
         <Slider label="Glow" value={rgb.glow} min={0} max={60} unit="px" disabled={lock} onChange={(v) => set({ glow: v })} />
@@ -231,9 +300,9 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
         <div className="rgb-sep" />
         <div className="rgb-row">
           <span>Pulse to the beat</span>
-          <Switch on={rgb.beat || rgb.mode === "pulse"} disabled={lock || rgb.mode === "pulse"} label="Pulse to the beat" onClick={() => set({ beat: !rgb.beat })} />
+          <Switch on={rgb.beat || ["pulse", "glow", "bars"].includes(rgb.mode)} disabled={lock || ["pulse", "glow", "bars"].includes(rgb.mode)} label="Pulse to the beat" onClick={() => set({ beat: !rgb.beat })} />
         </div>
-        {(rgb.beat || rgb.mode === "pulse") && (
+        {(rgb.beat || ["pulse", "glow", "bars"].includes(rgb.mode)) && (
           <>
             <Slider label="Beat (BPM)" value={rgb.bpm} min={40} max={200} disabled={lock} onChange={(v) => set({ bpm: v })} />
             <div className="rgb-actions">
@@ -249,6 +318,16 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
             <Slider label="Beat snap" value={rgb.beatDecay} min={1} max={10} disabled={lock} onChange={(v) => set({ beatDecay: v })} />
           </>
         )}
+        <div className="rgb-row">
+          <span>
+            Beat from microphone
+            {mic.on ? <em className="live"> · listening</em> : ""}
+          </span>
+          <Switch on={mic.on} label="Beat from microphone" onClick={() => (mic.on ? disableMic() : void enableMic())} />
+        </div>
+        <p className="hint">
+          {mic.error || "This device only: listens through the mic to the real music, so the lights hit on the actual beats (and Bars follow the spectrum). Works best with speakers, not headphones. Audio is never recorded or sent."}
+        </p>
         <div className="rgb-row">
           <span>
             Pulse on metronome

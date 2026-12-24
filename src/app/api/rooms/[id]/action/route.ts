@@ -80,7 +80,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         break;
       case "rgb": {
         const n = (v: unknown) => (v === undefined ? undefined : Number(v));
-        const modes = ["rainbow", "chase", "pulse", "solid"];
+        const modes = ["rainbow", "chase", "pulse", "solid", "glow", "bars", "aurora"];
         action = {
           type: "rgb",
           on: typeof body.on === "boolean" ? body.on : undefined,
@@ -92,6 +92,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           hue: n(body.hue),
           bpm: n(body.bpm),
           sat: n(body.sat),
+          colors: Array.isArray(body.colors) ? body.colors.map(String) : undefined,
           beatDepth: n(body.beatDepth),
           beatDecay: n(body.beatDecay),
           reverse: typeof body.reverse === "boolean" ? body.reverse : undefined,

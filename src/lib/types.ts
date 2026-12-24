@@ -35,7 +35,7 @@ export interface Member {
 export type Repeat = "off" | "all" | "one";
 export type Perm = "everyone" | "admins";
 export type SpatialMode = "rotate" | "static";
-export type RgbMode = "rainbow" | "chase" | "pulse" | "solid";
+export type RgbMode = "rainbow" | "chase" | "pulse" | "solid" | "glow" | "bars" | "aurora";
 
 /** Room-wide RGB edge lighting. Every device draws it from the same clock, so they stay in step. */
 export interface Rgb {
@@ -53,7 +53,9 @@ export interface Rgb {
   hue: number;
   /** 40..200, beat rate for pulse mode */
   bpm: number;
-  /** 0..100 colour saturation */
+  /** 1..6 colours (#rrggbb) used by every mode */
+  colors: string[];
+  /** 0..100 colour saturation (legacy) */
   sat: number;
   /** spin the other way */
   reverse: boolean;
@@ -155,6 +157,7 @@ export type Action =
       hue?: number;
       bpm?: number;
       sat?: number;
+      colors?: string[];
       reverse?: boolean;
       beat?: boolean;
       beatDepth?: number;

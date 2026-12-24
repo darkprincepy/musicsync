@@ -90,6 +90,22 @@ export function Room({
   const [funTab, setFunTab] = useState<FunTab>("chat");
   const [copied, setCopied] = useState(false);
   const [rgbOpen, setRgbOpen] = useState(false);
+  // Mark the page as "scrolling" so heavy glass refraction pauses while the finger moves (smoother scroll).
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const root = document.documentElement;
+    const onScroll = () => {
+      root.classList.add("scrolling");
+      clearTimeout(timer);
+      timer = setTimeout(() => root.classList.remove("scrolling"), 140);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      clearTimeout(timer);
+      root.classList.remove("scrolling");
+    };
+  }, []);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [rgbHere, setRgbHere] = useState(() => load("musicsync-rgb-here", true, (r) => r !== "0"));

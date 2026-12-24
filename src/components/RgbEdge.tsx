@@ -1,95 +1,258 @@
 "use client";
 
-import { motion, useAnimationFrame, useMotionValue } from "framer-motion";
-import { useRef } from "react";
-import { useMetroState } from "@/lib/metroStore";
+import { motion } from "framer-motion";
+import { useEffect, useRef } from "react";
+import { pollMic } from "@/lib/audioBeat";
+import { getMetro } from "@/lib/metroStore";
 import type { Rgb } from "@/lib/types";
 
-const sat = (rgb: Rgb) => Math.round(rgb.sat);
+type RGB = [number, number, number];
+const hex = (c: string): RGB => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+const css = (c: RGB, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
-function rainbow(rgb: Rgb) {
-  const l = 58;
-  const s = sat(rgb);
-  const stops = [0, 30, 60, 140, 185, 225, 275, 325, 360].map((h) => `hsl(${h} ${s}% ${l}%)`);
-  return `conic-gradient(from 0deg, ${stops.join(", ")})`;
+/** Colour at position p (0..1, wraps) around the palette. */
+function colorAt(pal: RGB[], p: number): RGB {
+  const n = pal.length;
+  if (n === 1) return pal[0];
+  const x = (((p % 1) + 1) % 1) * n;
+  const i = Math.floor(x);
+  return mix(pal[i % n], pal[(i + 1) % n], x - i);
 }
 
-function fill(rgb: Rgb): string {
-  const s = sat(rgb);
-  const c = `hsl(${rgb.hue} ${s}% 58%)`;
-  switch (rgb.mode) {
-    case "rainbow":
-      return rainbow(rgb);
-    case "chase":
-      // A bright comet with a long fading tail.
-      return `conic-gradient(from 0deg, transparent 0deg, transparent 150deg, hsl(${rgb.hue} ${s}% 58% / 0.15) 190deg, ${c} 345deg, hsl(${rgb.hue} ${Math.min(s, 35)}% 96%) 359deg, transparent 360deg)`;
-    default:
-      return c;
-  }
+function hash(n: number): number {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
 }
 
 /**
- * Full-screen RGB lighting around the edge of the display. Everything is computed from the shared
- * room clock, so every device lights up in step. The clock is slewed (not jumped) when the
- * offset estimate changes, which keeps motion smooth.
+ * Full-screen RGB edge lighting drawn on one canvas (no CSS blur layers, so it stays smooth on phones).
+ * Everything is derived from the shared room clock, so all devices light up in step. The clock is
+ * slewed instead of jumped, which keeps motion fluid.
  */
 export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number }) {
-  const angle = useMotionValue(0);
-  const level = useMotionValue(1); // 0..1 beat level, 1 on the beat
-  const glowScale = useMotionValue(1);
-  const crispOpacity = useMotionValue(1);
-  const glowOpacity = useMotionValue(1);
-  const metro = useMetroState();
+  const ref = useRef<HTMLCanvasElement>(null);
+  const cfg = useRef({ rgb, serverNow });
+  cfg.current = { rgb, serverNow };
 
-  const offRef = useRef<number | null>(null);
-  const cfg = useRef({ rgb, metro });
-  cfg.current = { rgb, metro };
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let W = 0;
+    let H = 0;
+    let dpr = 1;
+    const resize = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+    };
+    resize();
+    window.addEventListener("resize", resize);
 
-  useAnimationFrame(() => {
-    const { rgb: r, metro: m } = cfg.current;
-    // Slewed server clock: follow serverNow() smoothly instead of snapping.
-    const target = serverNow() - performance.now();
-    let off = offRef.current;
-    if (off === null || Math.abs(target - off) > 400) off = target;
-    else off += (target - off) * 0.04;
-    offRef.current = off;
-    const now = off + performance.now();
+    let off: number | null = null;
+    let raf = 0;
+    let micBeatCount = 0;
+    let micBeatSeen = -1;
+    const pad = (w: number) => {
+      // The lit frame: outer rect minus inner rect.
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.rect(w, w, W - 2 * w, H - 2 * w);
+    };
 
-    const t = now - r.anchorMs;
-    if (r.mode === "rainbow" || r.mode === "chase") {
+    const frame = () => {
+      raf = requestAnimationFrame(frame);
+      const { rgb: r, serverNow: sn } = cfg.current;
+      const perf = performance.now();
+      const target = sn() - perf;
+      if (off === null || Math.abs(target - off) > 400) off = target;
+      else off += (target - off) * 0.04;
+      const now = off + perf;
+      const t = now - r.anchorMs;
+
+      const pal = (r.colors?.length ? r.colors : ["#ff2a2a", "#2aff6a", "#2a5cff"]).map(hex);
+      const mic = pollMic(perf);
+      const metro = getMetro();
+      const metroBeat = r.beatMetro && metro.on;
+      const alwaysBeat = r.mode === "pulse" || r.mode === "glow" || r.mode === "bars";
+      const beating = alwaysBeat || r.beat || metroBeat || mic.on;
+
+      // Beat level 1 -> 0 after each beat, and a beat counter shared by every device (grid / metronome).
+      let lv = 1;
+      let beatIdx = 0;
+      const decayK = 1 + (r.beatDecay - 1) * 0.9;
+      if (mic.on) {
+        const ago = perf - mic.beatAt;
+        const decayMs = 900 / (0.6 + r.beatDecay * 0.35);
+        lv = Math.min(1, Math.max(Math.exp(-ago / decayMs), mic.bass * 0.55));
+        if (mic.beatAt !== micBeatSeen) {
+          micBeatSeen = mic.beatAt;
+          micBeatCount++;
+        }
+        beatIdx = micBeatCount;
+      } else if (beating) {
+        const beatMs = 60_000 / (metroBeat ? metro.bpm : r.bpm);
+        const origin = metroBeat ? 0 : r.anchorMs;
+        const x = (now - origin) / beatMs;
+        beatIdx = Math.floor(x);
+        const phase = x - beatIdx;
+        lv = Math.pow(1 - phase, decayK) * Math.min(1, (phase * beatMs) / 8 + 0.35);
+      }
+      const depth = r.beatDepth / 100;
+      const fac = beating ? 1 - depth + depth * lv : 1;
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.clearRect(0, 0, W, H);
+
       const dir = r.reverse ? -1 : 1;
-      angle.set(((((t / 1000) * r.speed * 30 * dir) % 360) + 360) % 360);
-    }
+      const ang = ((((t / 1000) * r.speed * 30 * dir) % 360) + 360) % 360;
+      const rad = (ang * Math.PI) / 180;
+      const conic = (stops: [number, string][]) => {
+        const g =
+          typeof ctx.createConicGradient === "function"
+            ? ctx.createConicGradient(rad, W / 2, H / 2)
+            : (() => {
+                const lg = ctx.createLinearGradient(0, 0, W, H);
+                return lg;
+              })();
+        for (const [p, c] of stops) g.addColorStop(Math.min(1, Math.max(0, p)), c);
+        return g;
+      };
 
-    // Beat: pulse mode always; other modes when "pulse to beat" is on; the metronome overrides the grid.
-    const metroBeat = r.beatMetro && m.on;
-    const beating = r.mode === "pulse" || r.beat || metroBeat;
-    let lv = 1;
-    if (beating) {
-      const beatMs = 60_000 / (metroBeat ? m.bpm : r.bpm);
-      const origin = metroBeat ? 0 : r.anchorMs; // metronome clicks sit on the absolute server-time grid
-      const phase = ((((now - origin) % beatMs) + beatMs) % beatMs) / beatMs;
-      const k = 1 + (r.beatDecay - 1) * 0.9; // 1..~9: fade shape
-      lv = Math.pow(1 - phase, k);
-      // Soften the first ~8ms of the hit so it doesn't pop.
-      lv *= Math.min(1, phase * beatMs / 8 + 0.35);
-    }
-    level.set(lv);
-    const depth = r.mode === "pulse" && !r.beat && !metroBeat ? 0.88 : r.beatDepth / 100;
-    const base = 1 - depth;
-    crispOpacity.set(base + depth * lv);
-    glowOpacity.set(Math.max(0, base * 0.6 + (1 - base * 0.6) * lv));
-    glowScale.set(beating ? 1 + 0.018 * depth * lv : 1);
-  });
+      // Draw a frame with soft falloff: several widening rings of low alpha stand in for a blur.
+      const ring = (fillStyle: CanvasGradient | string, a: number) => {
+        const w = r.width;
+        const gl = r.glow;
+        ctx.fillStyle = fillStyle;
+        if (gl > 0) {
+          const steps = 8;
+          for (let i = steps; i >= 1; i--) {
+            const k = i / steps;
+            ctx.globalAlpha = a * 0.16 * Math.pow(1 - k, 1.4) + a * 0.02;
+            pad(w + gl * 0.9 * k);
+            ctx.fill("evenodd");
+          }
+        }
+        ctx.globalAlpha = a;
+        pad(w);
+        ctx.fill("evenodd");
+        ctx.globalAlpha = 1;
+      };
 
-  const spins = rgb.mode === "rainbow" || rgb.mode === "chase";
-  const background = fill(rgb);
+      const spread = r.width * 5 + r.glow * 2.5 + 40;
 
-  const layer = (cls: string, style: React.CSSProperties, op: typeof crispOpacity) => (
-    <motion.div className={`rgb-edge ${cls}`} style={{ ...style, opacity: op }}>
-      {spins ? <motion.div className="rgb-spin" style={{ background, rotate: angle }} /> : <div className="rgb-flat" style={{ background }} />}
-    </motion.div>
-  );
+      switch (r.mode) {
+        case "rainbow": {
+          const stops: [number, string][] = pal.map((c, i) => [i / pal.length, css(c)]);
+          stops.push([1, css(pal[0])]);
+          ring(conic(stops), fac);
+          break;
+        }
+        case "chase": {
+          const head = pal[0];
+          const stops: [number, string][] = [[0, "rgba(0,0,0,0)"], [0.4, "rgba(0,0,0,0)"]];
+          for (let i = 1; i <= 10; i++) {
+            const p = 0.4 + (0.58 * i) / 10;
+            stops.push([p, css(colorAt(pal, (i / 10) * 0.9), Math.pow(i / 10, 1.6))]);
+          }
+          stops.push([0.995, css(mix(head, [255, 255, 255], 0.7))], [1, "rgba(0,0,0,0)"]);
+          ring(conic(stops), fac);
+          break;
+        }
+        case "solid":
+          ring(css(pal[0]), fac);
+          break;
+        case "pulse":
+          ring(css(colorAt(pal, pal.length > 1 ? (beatIdx % pal.length) / pal.length : 0)), fac);
+          break;
+        case "glow": {
+          // Soft light spilling in from every edge, flashing on the beat (like a stage wash).
+          const base = colorAt(pal, beatIdx / Math.max(2, pal.length) + (t / 20000) * r.speed * 0.3 * dir);
+          const L = spread * 0.85;
+          const a = fac;
+          const edge = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number, along: "x" | "y") => {
+            const g = ctx.createLinearGradient(x0, y0, x1, y1);
+            g.addColorStop(0, css(base, 0.6 * a));
+            g.addColorStop(0.4, css(base, 0.18 * a));
+            g.addColorStop(1, css(base, 0));
+            ctx.fillStyle = g;
+            ctx.fillRect(rx, ry, rw, rh);
+            void along;
+          };
+          edge(0, 0, 0, L, 0, 0, W, L, "x");
+          edge(0, H, 0, H - L, 0, H - L, W, L, "x");
+          edge(0, 0, L, 0, 0, 0, L, H, "y");
+          edge(W, 0, W - L, 0, W - L, 0, L, H, "y");
+          ring(css(base), 0.8 * fac);
+          break;
+        }
+        case "bars": {
+          const nb = Math.max(14, Math.round(W / 14));
+          const nv = Math.max(8, Math.round(H / 18));
+          const maxLen = Math.min(spread * 0.9, Math.min(W, H) * 0.2);
+          const drawBars = (n: number, span: number, place: (i: number, len: number, thick: number, step: number) => void) => {
+            const step = span / n;
+            for (let i = 0; i < n; i++) {
+              const bin = mic.on ? mic.bins[Math.min(31, Math.floor((i / n) * 32))] : 0;
+              const seed = hash(beatIdx * 31 + i * 7.13);
+              const idle = 0.07 + 0.05 * Math.sin(t / 420 + i * 0.6);
+              const synth = 0.18 + 0.82 * seed;
+              const hgt = Math.min(1, idle + (mic.on ? Math.min(1, bin * 1.8) : synth * Math.pow(lv, 0.8)) * (0.35 + 0.65 * depth + 0.01));
+              const len = Math.max(2, hgt * maxLen);
+              ctx.fillStyle = css(colorAt(pal, i / n + (t / 12000) * r.speed * 0.2 * dir));
+              place(i, len, Math.max(2, step * 0.62), step);
+            }
+          };
+          ctx.globalAlpha = 0.95;
+          drawBars(nb, W, (i, len, th, step) => {
+            ctx.fillRect(i * step + (step - th) / 2, H - len, th, len);
+            ctx.fillRect(i * step + (step - th) / 2, 0, th, len * 0.6);
+          });
+          drawBars(nv, H, (i, len, th, step) => {
+            ctx.fillRect(0, i * step + (step - th) / 2, len * 0.7, th);
+            ctx.fillRect(W - len * 0.7, i * step + (step - th) / 2, len * 0.7, th);
+          });
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case "aurora": {
+          ctx.globalCompositeOperation = "lighter";
+          const per = 2 * (W + H);
+          const n = 8;
+          for (let j = 0; j < n; j++) {
+            const p = (j / n + (t / 1000) * r.speed * 0.012 * dir + 8) % 1;
+            let d = p * per;
+            let x: number;
+            let y: number;
+            if (d < W) { x = d; y = 0; }
+            else if ((d -= W) < H) { x = W; y = d; }
+            else if ((d -= H) < W) { x = W - d; y = H; }
+            else { d -= W; x = 0; y = H - d; }
+            const R = spread * (1.1 + 0.5 * Math.sin(t / 1300 + j * 1.7)) * (0.75 + 0.45 * lv * depth + 0.2);
+            const c = colorAt(pal, j / n);
+            const g = ctx.createRadialGradient(x, y, 0, x, y, R);
+            g.addColorStop(0, css(c, 0.75 * fac));
+            g.addColorStop(1, css(c, 0));
+            ctx.fillStyle = g;
+            ctx.fillRect(x - R, y - R, R * 2, R * 2);
+          }
+          ctx.globalCompositeOperation = "source-over";
+          ring(css(colorAt(pal, (t / 9000) * r.speed * 0.1 * dir)), 0.5 * fac);
+          break;
+        }
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", resize);
+    };
+  }, []);
 
   return (
     <motion.div
@@ -100,12 +263,7 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
       exit={{ opacity: 0 }}
       transition={{ duration: 0.6, ease: "easeInOut" }}
     >
-      {rgb.glow > 0 && (
-        <motion.div className="rgb-glow" style={{ filter: `blur(${Math.max(2, rgb.glow * 0.55)}px)`, scale: glowScale }}>
-          {layer("", { padding: rgb.width + rgb.glow * 0.7 }, glowOpacity)}
-        </motion.div>
-      )}
-      {layer("crisp", { padding: rgb.width }, crispOpacity)}
+      <canvas ref={ref} className="rgb-canvas" />
     </motion.div>
   );
 }

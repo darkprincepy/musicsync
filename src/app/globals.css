@@ -1905,3 +1905,19 @@ html.theme-fade *::after {
 .rgb-panel .live { color: var(--accent); font-style: normal; font-size: 12px; }
 .rgb-panel .reset-btn { width: 100%; justify-content: center; margin-top: 8px; }
 .rgb-panel { max-height: calc(100dvh - 120px); overflow-y: auto; overscroll-behavior: contain; }
+
+.rgb-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.rgb-panel > * { flex-shrink: 0; }
+input[type="range"] { touch-action: pan-y; }
+.rgb-panel { -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+/* While the page is scrolling, drop the expensive refraction filter so scrolling stays smooth. */
+html.scrolling .gnav-lens { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.mode-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.mode-btn { padding: 9px 4px; border-radius: 14px; border: 1px solid var(--line); background: rgb(var(--ov) / 0.06); color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.mode-btn.on { background: var(--ink); color: var(--on-ink); border-color: transparent; }
+.mode-btn:disabled { opacity: 0.5; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.swatch { position: relative; width: 38px; height: 38px; border-radius: 50%; border: 2px solid rgb(var(--ov) / 0.35); overflow: visible; cursor: pointer; }
+.swatch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.swatch .sw-x { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: var(--ink); color: var(--on-ink); font-size: 12px; line-height: 18px; padding: 0; cursor: pointer; }
+.swatch-add { width: 38px; height: 38px; border-radius: 50%; border: 2px dashed rgb(var(--ov) / 0.4); background: transparent; color: var(--fg); font-size: 20px; cursor: pointer; }

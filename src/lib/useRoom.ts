@@ -33,6 +33,7 @@ export type ClientAction =
       hue?: number;
       bpm?: number;
       sat?: number;
+      colors?: string[];
       reverse?: boolean;
       beat?: boolean;
       beatDepth?: number;
