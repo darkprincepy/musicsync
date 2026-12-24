@@ -59,6 +59,8 @@ export interface Rgb {
   sat: number;
   /** spin the other way */
   reverse: boolean;
+  /** light only the left and right edges (nothing along the top and bottom) */
+  sidesOnly: boolean;
   /** pulse every mode to the beat */
   beat: boolean;
   /** 0..100 how deep the beat pulse dips/peaks */
@@ -159,6 +161,7 @@ export type Action =
       sat?: number;
       colors?: string[];
       reverse?: boolean;
+      sidesOnly?: boolean;
       beat?: boolean;
       beatDepth?: number;
       beatDecay?: number;

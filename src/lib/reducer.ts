@@ -37,6 +37,7 @@ const defaultRgb = (now: number): Rgb => ({
   sat: 100,
   colors: ["#ff2a2a", "#ffb02a", "#2aff6a", "#2af0ff", "#2a5cff", "#b02aff"],
   reverse: false,
+  sidesOnly: false,
   beat: false,
   beatDepth: 70,
   beatDecay: 5,
@@ -365,7 +366,7 @@ export function reduce(
         const ok = action.colors.filter((c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c)).slice(0, 6);
         if (ok.length) r.colors = ok.map((c) => c.toLowerCase());
       }
-      for (const k of ["reverse", "beat", "beatMetro"] as const) {
+      for (const k of ["reverse", "beat", "beatMetro", "sidesOnly"] as const) {
         if (typeof action[k] === "boolean") r[k] = action[k]!;
       }
       if (typeof action.on === "boolean") r.on = action.on;

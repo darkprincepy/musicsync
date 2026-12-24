@@ -8,7 +8,7 @@ import type { Rgb, RgbMode } from "@/lib/types";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
 import { useMetroState } from "@/lib/metroStore";
-import { disableMic, enableMic, useMicState } from "@/lib/audioBeat";
+import { disableMic, enableMic, getSens, setSens, useMicState } from "@/lib/audioBeat";
 
 function Switch({ on, disabled, onClick, label }: { on: boolean; disabled?: boolean; onClick: () => void; label: string }) {
   return (
@@ -143,6 +143,7 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
   const set = (patch: Partial<Omit<Rgb, "anchorMs">> & { align?: boolean }) => void send({ type: "rgb", ...patch });
   const metro = useMetroState();
   const mic = useMicState();
+  const sens = getSens();
   const colorsRef = useRef(rgb.colors);
   colorsRef.current = rgb.colors;
   const pushColor = useThrottled((i: number, v: string) => {
@@ -249,6 +250,11 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
         </div>
 
         <div className="rgb-row">
+          <span>Only left &amp; right edges (no top/bottom)</span>
+          <Switch on={rgb.sidesOnly} disabled={lock} label="Only side edges" onClick={() => set({ sidesOnly: !rgb.sidesOnly })} />
+        </div>
+
+        <div className="rgb-row">
           <span>Colours</span>
           <span className="hint">tap a colour to change it</span>
         </div>
@@ -325,6 +331,7 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
           </span>
           <Switch on={mic.on} label="Beat from microphone" onClick={() => (mic.on ? disableMic() : void enableMic())} />
         </div>
+        {mic.on && <Slider label="Mic sensitivity" value={sens} min={1} max={10} onChange={(v) => setSens(v)} />}
         <p className="hint">
           {mic.error || "This device only: listens through the mic to the real music, so the lights hit on the actual beats (and Bars follow the spectrum). Works best with speakers, not headphones. Audio is never recorded or sent."}
         </p>

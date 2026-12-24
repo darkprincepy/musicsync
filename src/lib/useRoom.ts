@@ -35,6 +35,7 @@ export type ClientAction =
       sat?: number;
       colors?: string[];
       reverse?: boolean;
+      sidesOnly?: boolean;
       beat?: boolean;
       beatDepth?: number;
       beatDecay?: number;

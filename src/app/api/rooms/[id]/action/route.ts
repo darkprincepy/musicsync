@@ -95,6 +95,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           colors: Array.isArray(body.colors) ? body.colors.map(String) : undefined,
           beatDepth: n(body.beatDepth),
           beatDecay: n(body.beatDecay),
+          sidesOnly: typeof body.sidesOnly === "boolean" ? body.sidesOnly : undefined,
           reverse: typeof body.reverse === "boolean" ? body.reverse : undefined,
           beat: typeof body.beat === "boolean" ? body.beat : undefined,
           beatMetro: typeof body.beatMetro === "boolean" ? body.beatMetro : undefined,

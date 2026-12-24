@@ -88,7 +88,7 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
       if (mic.on) {
         const ago = perf - mic.beatAt;
         const decayMs = 900 / (0.6 + r.beatDecay * 0.35);
-        lv = Math.min(1, Math.max(Math.exp(-ago / decayMs), mic.bass * 0.55));
+        lv = Math.min(1, Math.max(Math.exp(-ago / decayMs), mic.bass * 0.3));
         if (mic.beatAt !== micBeatSeen) {
           micBeatSeen = mic.beatAt;
           micBeatCount++;
@@ -145,6 +145,14 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
       };
 
       const spread = r.width * 5 + r.glow * 2.5 + 40;
+      if (r.sidesOnly) {
+        // Keep only the left and right columns; top and bottom stay dark.
+        const S = Math.min(W / 2, r.width + r.glow + (["glow", "bars", "aurora"].includes(r.mode) ? spread : 0) + 6);
+        ctx.beginPath();
+        ctx.rect(0, 0, S, H);
+        ctx.rect(W - S, 0, S, H);
+        ctx.clip();
+      }
 
       switch (r.mode) {
         case "rainbow": {
@@ -174,6 +182,7 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
           // Soft light spilling in from every edge, flashing on the beat (like a stage wash).
           const base = colorAt(pal, beatIdx / Math.max(2, pal.length) + (t / 20000) * r.speed * 0.3 * dir);
           const L = spread * 0.85;
+          const sides = r.sidesOnly;
           const a = fac;
           const edge = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number, along: "x" | "y") => {
             const g = ctx.createLinearGradient(x0, y0, x1, y1);
@@ -184,8 +193,10 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
             ctx.fillRect(rx, ry, rw, rh);
             void along;
           };
-          edge(0, 0, 0, L, 0, 0, W, L, "x");
-          edge(0, H, 0, H - L, 0, H - L, W, L, "x");
+          if (!sides) {
+            edge(0, 0, 0, L, 0, 0, W, L, "x");
+            edge(0, H, 0, H - L, 0, H - L, W, L, "x");
+          }
           edge(0, 0, L, 0, 0, 0, L, H, "y");
           edge(W, 0, W - L, 0, W - L, 0, L, H, "y");
           ring(css(base), 0.8 * fac);
@@ -210,6 +221,7 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
           };
           ctx.globalAlpha = 0.95;
           drawBars(nb, W, (i, len, th, step) => {
+            if (r.sidesOnly) return;
             ctx.fillRect(i * step + (step - th) / 2, H - len, th, len);
             ctx.fillRect(i * step + (step - th) / 2, 0, th, len * 0.6);
           });

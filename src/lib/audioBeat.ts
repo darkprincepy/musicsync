@@ -25,7 +25,6 @@ let ctx: AudioContext | null = null;
 let analyser: AnalyserNode | null = null;
 let stream: MediaStream | null = null;
 let freq: Uint8Array<ArrayBuffer> | null = null;
-let avg = 0;
 let lastBeat = -1e9;
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
@@ -53,11 +52,15 @@ export async function enableMic(): Promise<void> {
     ctx = new AC();
     void ctx.resume();
     analyser = ctx.createAnalyser();
-    analyser.fftSize = 1024;
-    analyser.smoothingTimeConstant = 0.55;
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.35;
+    analyser.minDecibels = -90;
+    analyser.maxDecibels = -20;
     ctx.createMediaStreamSource(stream).connect(analyser);
     freq = new Uint8Array(analyser.frequencyBinCount);
-    avg = 0;
+    hist.fill(0);
+    peak = 0.05;
+    binPeak = 0.08;
     mic = { ...mic, on: true, error: "" };
   } catch (e) {
     disableMic();
@@ -76,28 +79,72 @@ export function disableMic(): void {
   emit();
 }
 
-/** Call once per animation frame while the lights are drawn. Mutates the shared Mic snapshot in place. */
+const HIST = 50;
+const hist = new Float32Array(HIST);
+let hi = 0;
+let prevLow = 0;
+let peak = 0.05;
+let binPeak = 0.08;
+let sens = 5;
+export const getSens = () => sens;
+export function setSens(v: number) {
+  sens = Math.min(10, Math.max(1, v));
+  mic = { ...mic };
+  emit();
+}
+
+/**
+ * Call once per animation frame while the lights are drawn. Mutates the shared Mic snapshot in place.
+ * Beats come from a bass-energy onset detector: energy of 30-220 Hz against its own last ~0.8 s
+ * (mean + variance), rising edge only, with a refractory period. Level and spectrum are normalised by
+ * running peaks, so quiet and loud rooms behave alike.
+ */
 export function pollMic(nowMs: number): Mic {
-  if (!mic.on || !analyser || !freq) return mic;
+  if (!mic.on || !analyser || !freq || !ctx) return mic;
   analyser.getByteFrequencyData(freq);
-  // ~43 Hz per bin at 44.1kHz / 1024: bins 1..5 are the kick/bass, the rest is spread over BINS bars (log-ish).
-  let bass = 0;
-  for (let i = 1; i <= 5; i++) bass += freq[i];
-  bass /= 5 * 255;
-  const n = freq.length;
+  const hz = ctx.sampleRate / analyser.fftSize;
+  const lo = Math.max(1, Math.round(30 / hz));
+  const hiB = Math.max(lo + 1, Math.round(220 / hz));
+  let low = 0;
+  for (let i = lo; i <= hiB; i++) low += freq[i];
+  low /= (hiB - lo + 1) * 255;
+
+  // Spectrum for the bars: log-spaced from ~40 Hz to ~8 kHz, normalised by a running peak.
+  const fMin = 40;
+  const fMax = Math.min(8000, ctx.sampleRate / 2 - 1);
+  let maxBin = 0;
   for (let b = 0; b < BINS; b++) {
-    const lo = Math.floor(Math.pow(b / BINS, 2) * (n * 0.6)) + 1;
-    const hi = Math.max(lo + 1, Math.floor(Math.pow((b + 1) / BINS, 2) * (n * 0.6)) + 1);
-    let s = 0;
-    for (let i = lo; i < hi; i++) s += freq[i];
-    mic.bins[b] = s / ((hi - lo) * 255);
+    const f0 = fMin * Math.pow(fMax / fMin, b / BINS);
+    const f1 = fMin * Math.pow(fMax / fMin, (b + 1) / BINS);
+    const i0 = Math.max(1, Math.round(f0 / hz));
+    const i1 = Math.max(i0 + 1, Math.round(f1 / hz));
+    let sum = 0;
+    for (let i = i0; i < i1; i++) sum += freq[i];
+    const v = sum / ((i1 - i0) * 255);
+    mic.bins[b] = v;
+    if (v > maxBin) maxBin = v;
   }
-  mic.bass = mic.bass * 0.6 + bass * 0.4;
-  // Onset: bass jumps well above its running average, with a refractory period.
-  if (bass > avg * 1.3 + 0.04 && bass > 0.25 && nowMs - lastBeat > 230) {
+  binPeak = Math.max(maxBin, binPeak * 0.995, 0.06);
+  for (let b = 0; b < BINS; b++) mic.bins[b] = Math.min(1, mic.bins[b] / binPeak);
+
+  peak = Math.max(low, peak * 0.997, 0.05);
+  mic.bass = mic.bass * 0.5 + Math.min(1, low / peak) * 0.5;
+
+  let mean = 0;
+  for (let i = 0; i < HIST; i++) mean += hist[i];
+  mean /= HIST;
+  let v = 0;
+  for (let i = 0; i < HIST; i++) v += (hist[i] - mean) * (hist[i] - mean);
+  v /= HIST;
+  // Higher sensitivity -> lower threshold factor.
+  const C = Math.min(1.7, Math.max(1.1, 1.55 - 12 * v - (sens - 5) * 0.05));
+  const rising = low > prevLow;
+  if (rising && low > mean * C && low - mean > 0.025 * (11 - sens) / 5 && low > peak * 0.3 && peak > 0.08 && nowMs - lastBeat > 240) {
     lastBeat = nowMs;
     mic.beatAt = nowMs;
   }
-  avg = avg * 0.94 + bass * 0.06;
+  hist[hi] = low;
+  hi = (hi + 1) % HIST;
+  prevLow = low;
   return mic;
 }
