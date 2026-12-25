@@ -677,7 +677,7 @@ input[type="range"]::-moz-range-thumb {
 
 .gnav-item {
   position: relative;
-  z-index: 3;
+  z-index: 1;
   flex: 1 1 0;
   min-width: 0;
   background: transparent;
@@ -741,7 +741,7 @@ input[type="range"]::-moz-range-thumb {
   position: absolute;
   left: 0;
   top: var(--gpad);
-  z-index: 1;
+  z-index: 2;
   pointer-events: none;
   border-radius: 999px;
   background: radial-gradient(

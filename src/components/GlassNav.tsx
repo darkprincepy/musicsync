@@ -35,7 +35,7 @@ function supportsRefraction(): boolean {
  */
 function lensMap(w: number, h: number): string {
   const r = h / 2;
-  const bd = Math.max(2, Math.round(h * 0.14));
+  const bd = Math.max(3, Math.round(h * 0.17));
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
     `<defs>` +
@@ -45,7 +45,7 @@ function lensMap(w: number, h: number): string {
     `<rect width="${w}" height="${h}" fill="black"/>` +
     `<rect width="${w}" height="${h}" rx="${r}" fill="url(#r)"/>` +
     `<rect width="${w}" height="${h}" rx="${r}" fill="url(#b)" style="mix-blend-mode:difference"/>` +
-    `<rect x="${bd}" y="${bd}" width="${w - bd * 2}" height="${h - bd * 2}" rx="${Math.max(1, r - bd)}" fill="hsl(0 0% 50% / .93)" style="filter:blur(${Math.round(h * 0.2)}px)"/>` +
+    `<rect x="${bd}" y="${bd}" width="${w - bd * 2}" height="${h - bd * 2}" rx="${Math.max(1, r - bd)}" fill="hsl(0 0% 50%)" style="filter:blur(${Math.round(h * 0.12)}px)"/>` +
     `</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
@@ -152,7 +152,7 @@ export function GlassNav<T extends string>({
 
   const lensX = dragX ?? geom.x;
   const lensId = `lens-${uid}-${geom.w}x${geom.h}`;
-  const scale = Math.max(8, Math.min(20, geom.h * 0.36));
+  const scale = Math.max(6, Math.min(14, geom.h * 0.26));
   const useSvg = refract && geom.w > 0 && geom.h > 0;
   const lensStyle: React.CSSProperties = {
     width: geom.w,
@@ -219,14 +219,7 @@ export function GlassNav<T extends string>({
           <defs>
             <filter id={lensId} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
               <feImage href={lensMap(geom.w, geom.h)} x="0" y="0" width={geom.w} height={geom.h} result="map" preserveAspectRatio="none" />
-              <feDisplacementMap in="SourceGraphic" in2="map" scale={scale} xChannelSelector="R" yChannelSelector="B" result="dr" />
-              <feColorMatrix in="dr" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r" />
-              <feDisplacementMap in="SourceGraphic" in2="map" scale={scale * 1.08} xChannelSelector="R" yChannelSelector="B" result="dg" />
-              <feColorMatrix in="dg" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g" />
-              <feDisplacementMap in="SourceGraphic" in2="map" scale={scale * 1.16} xChannelSelector="R" yChannelSelector="B" result="db" />
-              <feColorMatrix in="db" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b" />
-              <feBlend in="r" in2="g" mode="screen" result="rg" />
-              <feBlend in="rg" in2="b" mode="screen" />
+              <feDisplacementMap in="SourceGraphic" in2="map" scale={scale} xChannelSelector="R" yChannelSelector="B" />
             </filter>
           </defs>
         </svg>
