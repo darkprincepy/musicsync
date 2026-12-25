@@ -6,6 +6,7 @@ import type { Send } from "@/lib/useRoom";
 import type { SearchItem, Source } from "@/lib/types";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
+import { fmt } from "./NowPlaying";
 
 const SOURCES = [
   { id: "youtube" as Source, label: "YouTube" },
@@ -27,6 +28,11 @@ export function SearchPanel({ send }: { send: Send }) {
   const [q, setQ] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Full list of video results, shown after the person submits a finished search. */
+  const [results, setResults] = useState<{ q: string; items: SearchItem[] } | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [addedIds, setAddedIds] = useState<Record<string, boolean>>({});
+  const [addingId, setAddingId] = useState<string | null>(null);
   const [done, setDone] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const suggestCtrl = useRef<AbortController | null>(null);
@@ -90,6 +96,39 @@ export function SearchPanel({ send }: { send: Send }) {
     }
   }
 
+  /** A finished search: list the matching videos so one can be picked. */
+  async function search(text: string) {
+    const query = text.trim();
+    if (query.length < 2 || searching) return;
+    if (LINK.test(query)) return void addBest(query);
+    setSearching(true);
+    try {
+      const res = await fetch(`/api/search?source=${source}&q=${encodeURIComponent(query)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Search failed");
+      setResults({ q: query, items: data.items as SearchItem[] });
+    } catch (err) {
+      flash(false, err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function addItem(item: SearchItem) {
+    if (addingId) return;
+    setAddingId(item.id);
+    try {
+      const result = await send({ type: "add", item });
+      if (!result.ok) throw new Error(result.error ?? "Could not add");
+      setAddedIds((a) => ({ ...a, [item.id]: true }));
+      flash(true, `Added: ${item.title}`);
+    } catch (err) {
+      flash(false, err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setAddingId(null);
+    }
+  }
+
   const text = q.trim();
   const isLink = LINK.test(text);
   // First row always lets you add exactly what you typed.
@@ -113,7 +152,7 @@ export function SearchPanel({ send }: { send: Send }) {
         autoComplete="off"
         onSubmit={(e) => {
           e.preventDefault();
-          void addBest(text);
+          void search(text);
         }}
       >
         <div className="search-box">
@@ -123,7 +162,10 @@ export function SearchPanel({ send }: { send: Send }) {
           <input
             className="input with-ico"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setResults(null);
+            }}
             placeholder={source === "youtube" ? "Type a song, artist or paste a link" : "Type a song, artist or Spotify link"}
             enterKeyHint="go"
             autoCapitalize="off"
@@ -132,13 +174,13 @@ export function SearchPanel({ send }: { send: Send }) {
             autoFocus
           />
           {q && (
-            <button type="button" className="clear-btn" aria-label="Clear" onClick={() => setQ("")}>
+            <button type="button" className="clear-btn" aria-label="Clear" onClick={() => (setQ(""), setResults(null))}>
               <Icon name="x" size={14} />
             </button>
           )}
         </div>
-        <motion.button className="btn" disabled={!!busy || text.length < 2} whileTap={{ scale: 0.94 }}>
-          {busy === text ? <span className="spin" /> : "Add"}
+        <motion.button className="btn" disabled={!!busy || searching || text.length < 2} whileTap={{ scale: 0.94 }}>
+          {busy === text || searching ? <span className="spin" /> : "Search"}
         </motion.button>
       </form>
 
@@ -158,11 +200,39 @@ export function SearchPanel({ send }: { send: Send }) {
       </AnimatePresence>
 
       {source === "spotify" && <p className="hint">Spotify tracks play from the closest YouTube version.</p>}
-      {!text && <p className="empty small">Start typing: suggestions appear with every letter. Tap one to add it to the queue.</p>}
+      {!text && <p className="empty small">Start typing: suggestions appear with every letter (tap one to add the best match). Press Search to see all videos.</p>}
+
+      {results && (
+        <ul className="res-list">
+          {results.items.length === 0 && <li className="empty small">No videos found for “{results.q}”.</li>}
+          {results.items.map((it, i) => (
+            <motion.li
+              key={it.id}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ type: "spring", stiffness: 420, damping: 32, delay: Math.min(i, 8) * 0.03 }}
+            >
+              <button type="button" className="res-row" disabled={!!addingId} onClick={() => void addItem(it)}>
+                <span className="res-thumb">
+                  {it.thumb && <img src={it.thumb} alt="" loading="lazy" />}
+                  {it.durationMs > 0 && <em>{fmt(it.durationMs)}</em>}
+                </span>
+                <span className="res-meta">
+                  <b>{it.title}</b>
+                  <small>{it.artist}</small>
+                </span>
+                <span className="sug-end">
+                  {addingId === it.id ? <span className="spin dark" /> : addedIds[it.id] ? <Icon name="check" size={18} /> : <Icon name="plus" size={18} />}
+                </span>
+              </button>
+            </motion.li>
+          ))}
+        </ul>
+      )}
 
       <ul className="suggest-list">
         <AnimatePresence initial={false}>
-          {rows.map((s, i) => (
+          {(results ? [] : rows).map((s, i) => (
             <motion.li
               key={s}
               layout="position"

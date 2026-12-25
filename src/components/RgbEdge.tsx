@@ -57,7 +57,7 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
     let raf = 0;
     let micBeatCount = 0;
     let micBeatSeen = -1;
-    const R = 34; // roughly a phone's screen corner radius
+    const R = 0; // square: browsers draw into the full rectangle, so rounded corners would be cut off
     const rr = (x: number, y: number, w: number, h: number, r: number) => {
       r = Math.max(0, Math.min(r, w / 2, h / 2));
       ctx.moveTo(x + r, y);
@@ -290,7 +290,7 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
         ctx.strokeStyle = css(mix(colorAt(pal, pal.length > 1 ? (beatIdx % pal.length) / pal.length : 0), [255, 255, 255], 0.35));
         ctx.lineWidth = 2 + (1 - ph) * 4;
         ctx.beginPath();
-        rr(d, d, W - 2 * d, H - 2 * d, Math.max(8, R - d * 0.6));
+        rr(d, d, W - 2 * d, H - 2 * d, Math.max(0, R - d * 0.6));
         ctx.stroke();
         ctx.restore();
       }
