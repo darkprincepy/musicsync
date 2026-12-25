@@ -119,6 +119,8 @@ export interface RoomState {
   chat: ChatMsg[];
   /** Client ids allowed to control playback when `perm` is "admins". */
   admins: string[];
+  /** The creator. Always an admin; only they can hand out admin. Nobody inherits this when they leave. */
+  owner: string;
   perm: Perm;
   /** Room-wide volume, applied by devices that have "sync" switched on. */
   globalVolume: number;

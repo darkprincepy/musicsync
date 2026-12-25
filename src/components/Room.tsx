@@ -1,5 +1,7 @@
 "use client";
 
+import { useKeepAlive } from "@/lib/useKeepAlive";
+import { isAdminOf } from "@/lib/reducer";
 import { AnimatePresence, motion, MotionConfig } from "framer-motion";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -132,7 +134,7 @@ export function Room({
   const lastVolSend = useRef(0);
   const sendTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const isAdmin = !!state && state.admins.includes(clientId);
+  const isAdmin = !!state && isAdminOf(state, clientId);
   const canControl = !state || state.perm === "everyone" || isAdmin;
   const roomVol = state?.globalVolume ?? 100;
   const baseVolume = volSync ? (pendingVol ?? roomVol) : localVol;
@@ -263,6 +265,11 @@ export function Room({
       </div>
     );
   }
+
+  const curTrack = state && state.index >= 0 ? (state.queue[state.index] ?? null) : null;
+  useKeepAlive(!!state?.playback.playing && !!curTrack, curTrack?.title ?? "", curTrack?.artist ?? "", curTrack?.thumb || undefined, (play) => {
+    if (canControl) void send({ type: play ? "play" : "pause" });
+  });
 
   if (!state) {
     return (

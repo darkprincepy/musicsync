@@ -127,6 +127,7 @@ export function SessionPanel(p: Props) {
           label="Who can control playback"
         />
         {!isAdmin && <p className="hint">Only admins can change this.</p>}
+        <p className="hint">Everyone can add songs to the queue. The room owner can make others admins.</p>
       </Section>
 
       <Section

@@ -56,7 +56,8 @@ export function newRoom(id: string, now: number): RoomState {
     playback: { playing: false, positionMs: 0, anchorMs: now },
     chat: [],
     admins: [],
-    perm: "everyone",
+    owner: "",
+    perm: "admins",
     globalVolume: 100,
     repeat: "off",
     shuffle: false,
@@ -68,6 +69,7 @@ export function newRoom(id: string, now: number): RoomState {
 /** Rooms saved by an older version lack the newer fields; fill them in. */
 export function normalizeRoom(s: RoomState, now: number): RoomState {
   s.admins ??= [];
+  s.owner ??= s.admins[0] ?? "";
   s.perm ??= "everyone";
   s.globalVolume ??= 100;
   s.repeat ??= "off";
@@ -124,6 +126,9 @@ function advance(s: RoomState, now: number, mode: AdvanceMode): boolean {
   return true;
 }
 
+/** Owner, or someone the owner promoted. */
+export const isAdminOf = (s: Pick<RoomState, "owner" | "admins">, id: string) => (!!s.owner && s.owner === id) || s.admins.includes(id);
+
 /** Spread new listeners around the pad so spatial audio does something right away. */
 function spawn(count: number): { x: number; y: number } {
   const a = count * 2.399963; // golden angle
@@ -167,7 +172,7 @@ export function reduce(
     }
   }
 
-  const isAdmin = s.admins.includes(clientId);
+  const isAdmin = isAdminOf(s, clientId);
   const canControl = s.perm === "everyone" || isAdmin;
 
   if (CONTROL_ACTIONS.has(action.type) && !canControl) {
@@ -189,9 +194,11 @@ export function reduce(
         if (changed) bump = true;
         else write = true;
       }
-      // Rooms always need someone in charge: the first listener, or whoever arrives when no admin is present.
-      if (!s.admins.some((id) => id in s.members)) {
-        s.admins = [...s.admins.filter((id) => id !== clientId), clientId].slice(-MAX_ADMINS);
+      // The first person in an ownerless room owns it. Nobody else ever inherits it: when the owner
+      // leaves, admin is not passed on, and the owner gets it back by returning (same device id).
+      if (!s.owner) {
+        s.owner = clientId;
+        s.admins = s.admins.filter((id) => id !== clientId);
         bump = true;
       }
       break;
@@ -308,13 +315,12 @@ export function reduce(
     }
 
     case "admin": {
-      if (!isAdmin || !(action.target in s.members)) break;
+      if (s.owner !== clientId || action.target === s.owner || !(action.target in s.members)) break;
       if (action.on && !s.admins.includes(action.target)) {
         s.admins = [...s.admins, action.target].slice(-MAX_ADMINS);
         bump = true;
       } else if (!action.on && s.admins.includes(action.target)) {
         const rest = s.admins.filter((id) => id !== action.target);
-        if (!rest.some((id) => id in s.members)) break; // never leave the room without an admin
         s.admins = rest;
         bump = true;
       }

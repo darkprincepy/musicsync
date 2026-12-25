@@ -36,3 +36,6 @@ Run `npm test` to check the sync logic. License: MIT.
 - Run `npm install` once (adds `framer-motion`).
 - Header: RGB button (synced edge lighting + settings), room settings, light/dark toggle.
 - Name is generated once and stored on the device; change it in Session → "Your name".
+
+- Room rules: the creator is the owner (always admin, only they can make others admins). Nobody inherits ownership when the owner leaves; they get it back on return. New rooms let only admins control playback; everyone can add songs to the queue.
+- A room nobody has pinged for 1 hour is deleted automatically.

@@ -57,11 +57,21 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
     let raf = 0;
     let micBeatCount = 0;
     let micBeatSeen = -1;
+    const R = 34; // roughly a phone's screen corner radius
+    const rr = (x: number, y: number, w: number, h: number, r: number) => {
+      r = Math.max(0, Math.min(r, w / 2, h / 2));
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    };
     const pad = (w: number) => {
-      // The lit frame: outer rect minus inner rect.
+      // The lit frame: rounded outer rect minus rounded inner rect.
       ctx.beginPath();
-      ctx.rect(0, 0, W, H);
-      ctx.rect(w, w, W - 2 * w, H - 2 * w);
+      rr(0, 0, W, H, R);
+      rr(w, w, W - 2 * w, H - 2 * w, R - w);
     };
 
     const frame = () => {
@@ -84,11 +94,13 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
       // Beat level 1 -> 0 after each beat, and a beat counter shared by every device (grid / metronome).
       let lv = 1;
       let beatIdx = 0;
+      let since = 1e9; // ms since the last beat
       const decayK = 1 + (r.beatDecay - 1) * 0.9;
       if (mic.on) {
         const ago = perf - mic.beatAt;
         const decayMs = 900 / (0.6 + r.beatDecay * 0.35);
         lv = Math.min(1, Math.max(Math.exp(-ago / decayMs), mic.bass * 0.3));
+        since = ago;
         if (mic.beatAt !== micBeatSeen) {
           micBeatSeen = mic.beatAt;
           micBeatCount++;
@@ -100,6 +112,7 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
         const x = (now - origin) / beatMs;
         beatIdx = Math.floor(x);
         const phase = x - beatIdx;
+        since = phase * beatMs;
         lv = Math.pow(1 - phase, decayK) * Math.min(1, (phase * beatMs) / 8 + 0.35);
       }
       const depth = r.beatDepth / 100;
@@ -130,7 +143,8 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
         const gl = r.glow;
         ctx.fillStyle = fillStyle;
         if (gl > 0) {
-          const steps = 8;
+          ctx.globalCompositeOperation = "lighter";
+          const steps = 10;
           for (let i = steps; i >= 1; i--) {
             const k = i / steps;
             ctx.globalAlpha = a * 0.16 * Math.pow(1 - k, 1.4) + a * 0.02;
@@ -138,9 +152,16 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
             ctx.fill("evenodd");
           }
         }
+        ctx.globalCompositeOperation = "source-over";
         ctx.globalAlpha = a;
         pad(w);
         ctx.fill("evenodd");
+        // Thin bright core line on the very edge makes it look like a lit tube.
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = a * 0.35;
+        pad(Math.max(1.5, w * 0.35));
+        ctx.fill("evenodd");
+        ctx.globalCompositeOperation = "source-over";
         ctx.globalAlpha = 1;
       };
 
@@ -205,7 +226,7 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
         case "bars": {
           const nb = Math.max(14, Math.round(W / 14));
           const nv = Math.max(8, Math.round(H / 18));
-          const maxLen = Math.min(spread * 0.9, Math.min(W, H) * 0.2);
+          const maxLen = Math.min(spread * 0.6, Math.min(W, H) * 0.12);
           const drawBars = (n: number, span: number, place: (i: number, len: number, thick: number, step: number) => void) => {
             const step = span / n;
             for (let i = 0; i < n; i++) {
@@ -257,6 +278,21 @@ export function RgbEdge({ rgb, serverNow }: { rgb: Rgb; serverNow: () => number 
           ring(css(colorAt(pal, (t / 9000) * r.speed * 0.1 * dir)), 0.5 * fac);
           break;
         }
+      }
+
+      // Shockwave: a thin ring races inward from the edge on every beat and fades out.
+      if (beating && since < 650 && depth > 0.05 && r.mode !== "bars") {
+        const ph = since / 650;
+        const d = r.width + ph * Math.min(spread * 1.3, Math.min(W, H) * 0.22);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = Math.pow(1 - ph, 2) * 0.75 * depth;
+        ctx.strokeStyle = css(mix(colorAt(pal, pal.length > 1 ? (beatIdx % pal.length) / pal.length : 0), [255, 255, 255], 0.35));
+        ctx.lineWidth = 2 + (1 - ph) * 4;
+        ctx.beginPath();
+        rr(d, d, W - 2 * d, H - 2 * d, Math.max(8, R - d * 0.6));
+        ctx.stroke();
+        ctx.restore();
       }
     };
     raf = requestAnimationFrame(frame);

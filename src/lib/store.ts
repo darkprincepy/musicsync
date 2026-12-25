@@ -3,7 +3,8 @@ import { Redis } from "@upstash/redis";
 import { newRoom, normalizeRoom, type ReduceResult } from "./reducer";
 import type { RoomState } from "./types";
 
-const TTL_SECONDS = 60 * 60 * 24;
+// A room nobody has pinged for an hour is deleted (every open tab pings every 10s, which refreshes this).
+const TTL_SECONDS = 60 * 60;
 
 // Compare-and-set: only write if nobody changed the room since we read it.
 const CAS_SCRIPT = `

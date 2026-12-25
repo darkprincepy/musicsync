@@ -677,7 +677,7 @@ input[type="range"]::-moz-range-thumb {
 
 .gnav-item {
   position: relative;
-  z-index: 1;
+  z-index: 3;
   flex: 1 1 0;
   min-width: 0;
   background: transparent;
@@ -741,7 +741,7 @@ input[type="range"]::-moz-range-thumb {
   position: absolute;
   left: 0;
   top: var(--gpad);
-  z-index: 2;
+  z-index: 1;
   pointer-events: none;
   border-radius: 999px;
   background: radial-gradient(
@@ -1929,3 +1929,14 @@ html.scrolling .gnav-lens { -webkit-backdrop-filter: none !important; backdrop-f
 .swatch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
 .swatch .sw-x { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: var(--ink); color: var(--on-ink); font-size: 12px; line-height: 18px; padding: 0; cursor: pointer; }
 .swatch-add { width: 38px; height: 38px; border-radius: 50%; border: 2px dashed rgb(var(--ov) / 0.4); background: transparent; color: var(--fg); font-size: 20px; cursor: pointer; }
+
+/* Chat keeps a fixed height and scrolls inside, instead of growing the page forever. */
+.messages {
+  max-height: min(58dvh, 520px);
+  min-height: 160px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mic-meter { height: 8px; border-radius: 99px; background: rgb(var(--ov) / 0.12); overflow: hidden; }
+.mic-meter i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--accent); transition: opacity 0.12s; }

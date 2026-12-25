@@ -8,7 +8,30 @@ import type { Rgb, RgbMode } from "@/lib/types";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
 import { useMetroState } from "@/lib/metroStore";
-import { disableMic, enableMic, getSens, setSens, useMicState } from "@/lib/audioBeat";
+import { disableMic, enableMic, getMic, getSens, setSens, useMicState } from "@/lib/audioBeat";
+
+/** Live input level so you can see whether the mic hears the speakers at all. */
+function MicMeter() {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const m = getMic();
+      if (ref.current) {
+        ref.current.style.width = `${Math.round(Math.min(1, m.bass) * 100)}%`;
+        ref.current.style.opacity = performance.now() - m.beatAt < 120 ? "1" : "0.55";
+      }
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <div className="mic-meter" aria-label="Microphone level">
+      <i ref={ref} />
+    </div>
+  );
+}
 
 function Switch({ on, disabled, onClick, label }: { on: boolean; disabled?: boolean; onClick: () => void; label: string }) {
   return (
@@ -331,6 +354,7 @@ export function RgbPanel({ rgb, send, canControl, showHere, setShowHere, onClose
           </span>
           <Switch on={mic.on} label="Beat from microphone" onClick={() => (mic.on ? disableMic() : void enableMic())} />
         </div>
+        {mic.on && <MicMeter />}
         {mic.on && <Slider label="Mic sensitivity" value={sens} min={1} max={10} onChange={(v) => setSens(v)} />}
         <p className="hint">
           {mic.error || "This device only: listens through the mic to the real music, so the lights hit on the actual beats (and Bars follow the spectrum). Works best with speakers, not headphones. Audio is never recorded or sent."}

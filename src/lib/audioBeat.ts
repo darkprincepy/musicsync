@@ -46,19 +46,22 @@ export async function enableMic(): Promise<void> {
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("Microphone is not available in this browser (needs https).");
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
     });
     const AC: typeof AudioContext = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     ctx = new AC();
     void ctx.resume();
     analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
-    analyser.smoothingTimeConstant = 0.35;
+    analyser.smoothingTimeConstant = 0.1;
     analyser.minDecibels = -90;
     analyser.maxDecibels = -20;
     ctx.createMediaStreamSource(stream).connect(analyser);
     freq = new Uint8Array(analyser.frequencyBinCount);
     hist.fill(0);
+    frames = 0;
+    prevSpec = new Float32Array(0);
+    fluxPeak = 0.01;
     peak = 0.05;
     binPeak = 0.08;
     mic = { ...mic, on: true, error: "" };
@@ -82,7 +85,10 @@ export function disableMic(): void {
 const HIST = 50;
 const hist = new Float32Array(HIST);
 let hi = 0;
-let prevLow = 0;
+let frames = 0;
+let prevFlux = 0;
+let fluxPeak = 0.01;
+let prevSpec = new Float32Array(0);
 let peak = 0.05;
 let binPeak = 0.08;
 let sens = 5;
@@ -103,11 +109,22 @@ export function pollMic(nowMs: number): Mic {
   if (!mic.on || !analyser || !freq || !ctx) return mic;
   analyser.getByteFrequencyData(freq);
   const hz = ctx.sampleRate / analyser.fftSize;
-  const lo = Math.max(1, Math.round(30 / hz));
-  const hiB = Math.max(lo + 1, Math.round(220 / hz));
+  // Phone speakers have almost no bass, so detect onsets across 100 Hz - 6 kHz (spectral flux):
+  // how much new energy appeared since the previous frame, which catches kicks, snares and hats alike.
+  const lo = Math.max(1, Math.round(100 / hz));
+  const hiB = Math.min(freq.length - 1, Math.round(6000 / hz));
+  if (prevSpec.length !== freq.length) prevSpec = new Float32Array(freq.length);
+  let flux = 0;
   let low = 0;
-  for (let i = lo; i <= hiB; i++) low += freq[i];
-  low /= (hiB - lo + 1) * 255;
+  for (let i = lo; i <= hiB; i++) {
+    const v = freq[i] / 255;
+    const d = v - prevSpec[i];
+    if (d > 0) flux += d;
+    prevSpec[i] = v;
+    low += v;
+  }
+  flux /= hiB - lo + 1;
+  low /= hiB - lo + 1;
 
   // Spectrum for the bars: log-spaced from ~40 Hz to ~8 kHz, normalised by a running peak.
   const fMin = 40;
@@ -127,7 +144,7 @@ export function pollMic(nowMs: number): Mic {
   binPeak = Math.max(maxBin, binPeak * 0.995, 0.06);
   for (let b = 0; b < BINS; b++) mic.bins[b] = Math.min(1, mic.bins[b] / binPeak);
 
-  peak = Math.max(low, peak * 0.997, 0.05);
+  peak = Math.max(low, peak * 0.997, 0.03);
   mic.bass = mic.bass * 0.5 + Math.min(1, low / peak) * 0.5;
 
   let mean = 0;
@@ -135,16 +152,16 @@ export function pollMic(nowMs: number): Mic {
   mean /= HIST;
   let v = 0;
   for (let i = 0; i < HIST; i++) v += (hist[i] - mean) * (hist[i] - mean);
-  v /= HIST;
-  // Higher sensitivity -> lower threshold factor.
-  const C = Math.min(1.7, Math.max(1.1, 1.55 - 12 * v - (sens - 5) * 0.05));
-  const rising = low > prevLow;
-  if (rising && low > mean * C && low - mean > 0.025 * (11 - sens) / 5 && low > peak * 0.3 && peak > 0.08 && nowMs - lastBeat > 240) {
+  const sd = Math.sqrt(v / HIST);
+  fluxPeak = Math.max(flux, fluxPeak * 0.998, 0.004);
+  const k = 1.3 - sens * 0.1; // sensitivity 1..10 -> k 1.2..0.3
+  frames++;
+  if (frames > HIST * 2 && flux > mean + k * sd && flux > fluxPeak * 0.15 && flux >= prevFlux && nowMs - lastBeat > 250) {
     lastBeat = nowMs;
     mic.beatAt = nowMs;
   }
-  hist[hi] = low;
+  hist[hi] = flux;
   hi = (hi + 1) % HIST;
-  prevLow = low;
+  prevFlux = flux;
   return mic;
 }

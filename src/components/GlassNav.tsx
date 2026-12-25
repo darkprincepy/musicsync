@@ -219,14 +219,7 @@ export function GlassNav<T extends string>({
           <defs>
             <filter id={lensId} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
               <feImage href={lensMap(geom.w, geom.h)} x="0" y="0" width={geom.w} height={geom.h} result="map" preserveAspectRatio="none" />
-              <feDisplacementMap in="SourceGraphic" in2="map" scale={scale} xChannelSelector="R" yChannelSelector="B" result="dr" />
-              <feColorMatrix in="dr" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r" />
-              <feDisplacementMap in="SourceGraphic" in2="map" scale={scale * 1.06} xChannelSelector="R" yChannelSelector="B" result="dg" />
-              <feColorMatrix in="dg" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g" />
-              <feDisplacementMap in="SourceGraphic" in2="map" scale={scale * 1.12} xChannelSelector="R" yChannelSelector="B" result="db" />
-              <feColorMatrix in="db" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b" />
-              <feBlend in="r" in2="g" mode="screen" result="rg" />
-              <feBlend in="rg" in2="b" mode="screen" />
+              <feDisplacementMap in="SourceGraphic" in2="map" scale={scale} xChannelSelector="R" yChannelSelector="B" />
             </filter>
           </defs>
         </svg>

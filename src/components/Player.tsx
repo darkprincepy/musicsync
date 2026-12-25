@@ -15,6 +15,15 @@ const ENDED = 0;
 const PLAYING = 1;
 const BUFFERING = 3;
 
+/** The video is only a visual; a small stream starts much faster and rebuffers less on mobile data. */
+function setLowQuality(p: any) {
+  try {
+    const c = (navigator as any).connection;
+    const slow = c && (c.saveData || (c.effectiveType && c.effectiveType !== "4g") || (c.downlink && c.downlink < 4));
+    p?.setPlaybackQuality?.(slow ? "tiny" : "small");
+  } catch {}
+}
+
 let apiPromise: Promise<any> | null = null;
 function loadYouTubeApi(): Promise<any> {
   if (apiPromise) return apiPromise;
@@ -51,7 +60,8 @@ interface Props {
   onBlocked?: (blocked: boolean) => void;
 }
 
-const DRIFT_MS = 220; // re-seek when this far from the shared position
+const NUDGE_MIN_MS = 120; // correct smaller drifts by briefly speeding up / slowing down (no seek, no rebuffer)
+const DRIFT_MS = 1400; // only seek when this far off
 const SETTLE_MIN_MS = 1500; // wait this long after a seek before judging its accuracy
 const MAX_COMP_MS = 1500;
 
@@ -70,6 +80,10 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
   const fixPendingRef = useRef(false);
   /** Learned seek/start latency: how late this device's player lands after a seek. */
   const compRef = useRef(250);
+
+  /** performance.now() when the player last stopped buffering (drift is not judged right after). */
+  const settledAtRef = useRef(0);
+  const rateTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const attemptsRef = useRef(0);
   const blockedRef = useRef(false);
@@ -163,10 +177,26 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
       }
     }
 
-    if (Math.abs(signed) > DRIFT_MS && since > 2000) {
+    // Right after buffering the clock is meaningless; wait before judging drift.
+    if (performance.now() - settledAtRef.current < 2500) return;
+
+    if (Math.abs(signed) > DRIFT_MS && since > 4000) {
       lastFixRef.current = Date.now();
       fixPendingRef.current = true;
       p.seekTo(Math.max(0, wantMs + comp) / 1000, true);
+    } else if (Math.abs(signed) > NUDGE_MIN_MS && !rateTimerRef.current) {
+      // Catch up (or wait) by changing speed for a moment: 1.25x gains 250 ms per second.
+      const behind = signed < 0;
+      const burst = Math.min(3000, (Math.abs(signed) / 0.25));
+      try {
+        p.setPlaybackRate(behind ? 1.25 : 0.75);
+        rateTimerRef.current = setTimeout(() => {
+          rateTimerRef.current = undefined;
+          try {
+            playerRef.current?.setPlaybackRate(1);
+          } catch {}
+        }, burst);
+      } catch {}
     }
   }, []);
 
@@ -198,6 +228,9 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
           },
           onStateChange: (e: { data: number }) => {
             latest.current.onPlayingChange?.(e.data === PLAYING);
+            if (e.data === BUFFERING) settledAtRef.current = Number.POSITIVE_INFINITY;
+            if (e.data === PLAYING && settledAtRef.current === Number.POSITIVE_INFINITY) settledAtRef.current = performance.now();
+            if (e.data === PLAYING || e.data === BUFFERING) setLowQuality(playerRef.current);
             if (e.data === PLAYING) {
               attemptsRef.current = 0;
               setBlocked(false);
@@ -217,11 +250,20 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
       apply();
     };
     window.addEventListener("pointerdown", onGesture, { passive: true });
+    const onVis = () => {
+      if (!document.hidden) {
+        lastFixRef.current = 0;
+        apply();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       cancelled = true;
       clearInterval(iv);
       window.removeEventListener("pointerdown", onGesture);
+      document.removeEventListener("visibilitychange", onVis);
       clearTimeout(timerRef.current);
+      clearTimeout(rateTimerRef.current);
       readyRef.current = false;
       playerRef.current?.destroy?.();
       playerRef.current = null;
