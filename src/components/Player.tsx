@@ -60,8 +60,8 @@ interface Props {
   onBlocked?: (blocked: boolean) => void;
 }
 
-const NUDGE_MIN_MS = 120; // correct smaller drifts by briefly speeding up / slowing down (no seek, no rebuffer)
-const DRIFT_MS = 1400; // only seek when this far off
+const NUDGE_MIN_MS = 60; // correct smaller drifts by briefly speeding up / slowing down (no seek, no rebuffer)
+const DRIFT_MS = 550; // seek when this far off
 const SETTLE_MIN_MS = 1500; // wait this long after a seek before judging its accuracy
 const MAX_COMP_MS = 1500;
 
@@ -178,18 +178,18 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
     }
 
     // Right after buffering the clock is meaningless; wait before judging drift.
-    if (performance.now() - settledAtRef.current < 2500) return;
+    if (performance.now() - settledAtRef.current < 1500) return;
 
-    if (Math.abs(signed) > DRIFT_MS && since > 4000) {
+    if (Math.abs(signed) > DRIFT_MS && since > 2500) {
       lastFixRef.current = Date.now();
       fixPendingRef.current = true;
       p.seekTo(Math.max(0, wantMs + comp) / 1000, true);
     } else if (Math.abs(signed) > NUDGE_MIN_MS && !rateTimerRef.current) {
-      // Catch up (or wait) by changing speed for a moment: 1.25x gains 250 ms per second.
+      // Catch up (or wait) by changing speed for a moment: 1.5x gains 500 ms per second.
       const behind = signed < 0;
-      const burst = Math.min(3000, (Math.abs(signed) / 0.25));
+      const burst = Math.min(1500, Math.abs(signed) / 0.5);
       try {
-        p.setPlaybackRate(behind ? 1.25 : 0.75);
+        p.setPlaybackRate(behind ? 1.5 : 0.5);
         rateTimerRef.current = setTimeout(() => {
           rateTimerRef.current = undefined;
           try {
@@ -243,7 +243,7 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
         },
       });
     });
-    const iv = setInterval(apply, 500);
+    const iv = setInterval(apply, 250);
     // A tap anywhere is the "user gesture" browsers require before sound: retry playback right then.
     const onGesture = () => {
       lastFixRef.current = 0;
