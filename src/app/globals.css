@@ -1955,3 +1955,17 @@ html.scrolling .gnav-lens { -webkit-backdrop-filter: none !important; backdrop-f
 .closed-card h2 { margin: 0; }
 .closed-card p { margin: 0; }
 .closed-ico { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: rgb(var(--ov) / 0.1); box-shadow: inset 0 0 0 1px rgb(var(--ov) / 0.2), inset 1px 2px 3px rgb(var(--ov) / 0.25); }
+
+.local-player { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; background: radial-gradient(120% 120% at 30% 10%, rgba(120, 90, 255, 0.35), rgba(10, 10, 20, 0.92)); color: #fff; }
+.local-title { margin: 0; font-weight: 600; max-width: 90%; }
+.local-hint { margin: 0; font-size: 12px; opacity: 0.75; max-width: 90%; word-break: break-all; }
+.local-pick { cursor: pointer; }
+.local-art { display: flex; gap: 6px; align-items: flex-end; height: 44px; }
+.local-art span { width: 8px; border-radius: 4px; background: linear-gradient(#fff, rgba(255, 255, 255, 0.4)); animation: localbar 1.1s ease-in-out infinite; }
+.local-art span:nth-child(2) { animation-delay: 0.15s; }
+.local-art span:nth-child(3) { animation-delay: 0.3s; }
+.local-art span:nth-child(4) { animation-delay: 0.45s; }
+@keyframes localbar { 0%, 100% { height: 10px; } 50% { height: 42px; } }
+
+.local-add { display: flex; align-items: center; justify-content: center; margin-top: 12px; padding: 12px; border-radius: 16px; border: 1px dashed rgb(var(--ov) / 0.35); cursor: pointer; font-weight: 600; font-size: 14px; }
+.local-add:active { background: rgb(var(--ov) / 0.1); }

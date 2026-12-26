@@ -13,8 +13,17 @@ const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max
 
 async function buildTrack(item: any, addedBy: string): Promise<Track | null> {
   if (!item || typeof item !== "object") return null;
-  const source = item.source === "spotify" ? "spotify" : item.source === "youtube" ? "youtube" : null;
+  const source = item.source === "spotify" ? "spotify" : item.source === "youtube" ? "youtube" : item.source === "local" ? "local" : null;
   if (!source) return null;
+
+  if (source === "local") {
+    // A file on each listener's own device; the id is "name|size", used to match the same file everywhere.
+    const key = str(item.id, 160);
+    const title = str(item.title, 200);
+    const durationMs = Math.min(Math.max(Number(item.durationMs) || 0, 0), 6 * 60 * 60 * 1000);
+    if (!key || !title || !durationMs) return null;
+    return { qid: shortId(), ytId: key, title, artist: str(item.artist, 200) || "Local file", durationMs, thumb: "", source, addedBy };
+  }
 
   const title = str(item.title, 200);
   const artist = str(item.artist, 200);

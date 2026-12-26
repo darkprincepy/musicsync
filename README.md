@@ -39,3 +39,5 @@ Run `npm test` to check the sync logic. License: MIT.
 
 - Room rules: the creator is the owner (always admin, only they can make others admins). Nobody inherits ownership when the owner leaves; they get it back on return. New rooms let only admins control playback; everyone can add songs to the queue.
 - A room nobody has pinged for 1 hour is deleted automatically.
+
+- **Local file mode** (Music → Search → "Add an audio file"): audio is decoded on each device and played with WebAudio on the shared room clock, giving ~10-30 ms sync. Every listener picks the same file once (matched by file name + size). YouTube mode cannot be that tight because the iframe player's position and audio are outside the page's control.

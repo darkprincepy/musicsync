@@ -7,6 +7,7 @@ import type { SearchItem, Source } from "@/lib/types";
 import { GlassNav } from "./GlassNav";
 import { Icon } from "./Icons";
 import { fmt } from "./NowPlaying";
+import { fileKey, loadLocalFile } from "@/lib/localAudio";
 
 const SOURCES = [
   { id: "youtube" as Source, label: "YouTube" },
@@ -229,6 +230,32 @@ export function SearchPanel({ send }: { send: Send }) {
           ))}
         </ul>
       )}
+
+      <label className="local-add">
+        <input
+          type="file"
+          accept="audio/*"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (!f) return;
+            try {
+              const lf = await loadLocalFile(f);
+              const result = await send({
+                type: "add",
+                item: { id: fileKey(f), source: "local", title: f.name.replace(/\.[^.]+$/, ""), artist: "Local file", durationMs: Math.round(lf.buffer.duration * 1000), thumb: "" },
+              });
+              if (!result.ok) throw new Error(result.error ?? "Could not add");
+              flash(true, `Added: ${f.name}`);
+            } catch (err) {
+              flash(false, err instanceof Error ? err.message : "Could not read that audio file");
+            }
+          }}
+        />
+        <span>＋ Add an audio file from this device (tightest sync)</span>
+      </label>
+      <p className="hint">Local files play through WebAudio, so devices stay within ~10-30 ms. Everyone picks the same file once.</p>
 
       <ul className="suggest-list">
         <AnimatePresence initial={false}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { LocalPlayer } from "./LocalPlayer";
 import { useKeepAlive } from "@/lib/useKeepAlive";
 import { isAdminOf } from "@/lib/reducer";
 import { AnimatePresence, motion, MotionConfig } from "framer-motion";
@@ -349,8 +350,20 @@ export function Room({
             transition={{ type: "spring", stiffness: 300, damping: 30, delay: 0.05 }}
           >
             <div className="video">
+              {track?.source === "local" && (
+                <LocalPlayer
+                  track={track}
+                  playback={state.playback}
+                  serverNow={serverNow}
+                  onEnded={onEnded}
+                  volume={playerVolume}
+                  nudgeMs={nudge}
+                  onPlayingChange={setVideoPlaying}
+                  onBlocked={setBlocked}
+                />
+              )}
               <Player
-                track={track}
+                track={track?.source === "local" ? null : track}
                 playback={state.playback}
                 serverNow={serverNow}
                 onEnded={onEnded}
@@ -362,7 +375,7 @@ export function Room({
               />
               {/* Our own cover hides YouTube's overlay (share, watch later, "Watch on YouTube") until the video really plays. */}
               <AnimatePresence>
-                {track && !videoPlaying && (
+                {track && track.source !== "local" && !videoPlaying && (
                   <motion.div
                     key={track.qid}
                     className="video-cover"

@@ -1,4 +1,4 @@
-export type Source = "youtube" | "spotify";
+export type Source = "youtube" | "spotify" | "local";
 
 /** A track sitting in a room's queue. Always playable through a YouTube video id. */
 export interface Track {
