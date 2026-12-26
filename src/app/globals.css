@@ -1950,3 +1950,8 @@ html.scrolling .gnav-lens { -webkit-backdrop-filter: none !important; backdrop-f
 .res-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .res-meta b { font-size: 14px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .res-meta small { font-size: 12px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.closed-card { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; max-width: 360px; padding: 28px 24px; }
+.closed-card h2 { margin: 0; }
+.closed-card p { margin: 0; }
+.closed-ico { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: rgb(var(--ov) / 0.1); box-shadow: inset 0 0 0 1px rgb(var(--ov) / 0.2), inset 1px 2px 3px rgb(var(--ov) / 0.25); }

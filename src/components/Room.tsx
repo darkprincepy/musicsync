@@ -253,23 +253,35 @@ export function Room({
     [],
   );
 
-  if (error) {
-    return (
-      <div className="center">
-        <div className="glass card">
-          <h2>{error}</h2>
-          <Link href="/" className="btn">
-            Back home
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
   const curTrack = state && state.index >= 0 ? (state.queue[state.index] ?? null) : null;
   useKeepAlive(!!state?.playback.playing && !!curTrack, curTrack?.title ?? "", curTrack?.artist ?? "", curTrack?.thumb || undefined, (play) => {
     if (canControl) void send({ type: play ? "play" : "pause" });
   });
+
+  if (error) {
+    const closed = /not found|expired/i.test(error);
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="center">
+          <motion.div
+            className="glass card closed-card"
+            initial={{ opacity: 0, y: 18, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: "spring", stiffness: 320, damping: 26 }}
+          >
+            <div className="closed-ico" aria-hidden>
+              <Icon name="x" size={26} />
+            </div>
+            <h2>{closed ? "Room closed" : error}</h2>
+            {closed && <p className="muted">This room was closed because nobody was in it for an hour (or the code is wrong).</p>}
+            <Link href="/" className="btn">
+              Return to home
+            </Link>
+          </motion.div>
+        </div>
+      </MotionConfig>
+    );
+  }
 
   if (!state) {
     return (

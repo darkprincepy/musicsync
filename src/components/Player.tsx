@@ -60,8 +60,7 @@ interface Props {
   onBlocked?: (blocked: boolean) => void;
 }
 
-const NUDGE_MIN_MS = 60; // correct smaller drifts by briefly speeding up / slowing down (no seek, no rebuffer)
-const DRIFT_MS = 550; // seek when this far off
+const DRIFT_MS = 300; // seek when this far off (never change the playback speed)
 const SETTLE_MIN_MS = 1500; // wait this long after a seek before judging its accuracy
 const MAX_COMP_MS = 1500;
 
@@ -83,7 +82,6 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
 
   /** performance.now() when the player last stopped buffering (drift is not judged right after). */
   const settledAtRef = useRef(0);
-  const rateTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const attemptsRef = useRef(0);
   const blockedRef = useRef(false);
@@ -163,6 +161,10 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
       return;
     }
     if (state !== PLAYING) return;
+    // Always play at normal speed.
+    try {
+      if (p.getPlaybackRate?.() !== 1) p.setPlaybackRate(1);
+    } catch {}
     attemptsRef.current = 0;
     setBlocked(false);
 
@@ -180,23 +182,10 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
     // Right after buffering the clock is meaningless; wait before judging drift.
     if (performance.now() - settledAtRef.current < 1500) return;
 
-    if (Math.abs(signed) > DRIFT_MS && since > 2500) {
+    if (Math.abs(signed) > DRIFT_MS && since > 3000) {
       lastFixRef.current = Date.now();
       fixPendingRef.current = true;
       p.seekTo(Math.max(0, wantMs + comp) / 1000, true);
-    } else if (Math.abs(signed) > NUDGE_MIN_MS && !rateTimerRef.current) {
-      // Catch up (or wait) by changing speed for a moment: 1.5x gains 500 ms per second.
-      const behind = signed < 0;
-      const burst = Math.min(1500, Math.abs(signed) / 0.5);
-      try {
-        p.setPlaybackRate(behind ? 1.5 : 0.5);
-        rateTimerRef.current = setTimeout(() => {
-          rateTimerRef.current = undefined;
-          try {
-            playerRef.current?.setPlaybackRate(1);
-          } catch {}
-        }, burst);
-      } catch {}
     }
   }, []);
 
@@ -263,7 +252,6 @@ export function Player({ track, playback, serverNow, onEnded, onError, volume, n
       window.removeEventListener("pointerdown", onGesture);
       document.removeEventListener("visibilitychange", onVis);
       clearTimeout(timerRef.current);
-      clearTimeout(rateTimerRef.current);
       readyRef.current = false;
       playerRef.current?.destroy?.();
       playerRef.current = null;
